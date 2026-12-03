@@ -135,7 +135,7 @@ class GTOPanel(QWidget):
         for action, freq in sorted_actions:
             if freq < 0.01:
                 continue
-            row = self._create_action_row(action, freq, evs.get(action, 0),
+            row = self._create_action_row(action, freq, evs.get(action),
                                           action == recommended)
             self._strategy_container.addLayout(row)
 
@@ -209,8 +209,9 @@ class GTOPanel(QWidget):
         pct_label.setFont(QFont("Segoe UI", 8))
         pct_label.setStyleSheet("color: #bdc3c7;")
 
-        # EV
-        ev_label = QLabel(f"EV:{ev:+.1f}")
+        # EV (postflop solver data has no per-action EV -> blank)
+        ev_label = QLabel("" if ev is None else f"EV:{ev:+.1f}")
+        ev = ev or 0.0
         ev_label.setFixedWidth(45)
         ev_label.setFont(QFont("Segoe UI", 8))
         ev_color = "#2ecc71" if ev > 0 else "#e74c3c" if ev < 0 else "#95a5a6"

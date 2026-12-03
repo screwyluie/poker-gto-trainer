@@ -42,6 +42,8 @@ class GameClient(QObject):
         self._shared_loader = StrategyLoader.get_shared()
         self._session: GameSession | None = None
         self._hand_decisions: list[dict] = []
+        self._action_log: list[dict] = []   # per-hand action history for postflop hints
+        self._postflop_library = None
         self._previous_street = ""  # Track street changes for animation
 
         # Card dealing animation
@@ -69,6 +71,7 @@ class GameClient(QObject):
         if not self._table:
             self.new_game()
         self._hand_decisions = []
+        self._action_log = []
         state = self._table.start_hand()
         if self._session:
             self._session.start_hand()
@@ -91,6 +94,7 @@ class GameClient(QObject):
             return
         state = self._table.state
         self._record_decision(0, action, "hero")
+        self._log_action(0, action)
 
         # Emit chips bet signal for betting actions
         if action.type.value in ("bet", "raise", "call", "all-in"):
@@ -191,6 +195,7 @@ class GameClient(QObject):
                 })
 
             # Process action
+            self._log_action(current.seat, action)
             state = self._table.process_action(action)
             self._record_decision(current.seat, action, bot.last_source)
             self._emit_state()
@@ -286,7 +291,7 @@ class GameClient(QObject):
             from bot.fallback import _hand_key
             query = build_query(state, player, pos_name)
             if query.street != "preflop":
-                return None  # loader only has preflop charts
+                return self._get_postflop_hint(player)
             result = self._shared_loader.query_action(
                 hand_name=query.hand_name, position=query.position,
                 num_players=query.num_players, stack_depth=query.stack_depth,
@@ -305,6 +310,54 @@ class GameClient(QObject):
                 "source": f"{query.position} {query.scenario}".strip(),
             }
         except Exception:
+            return None
+
+    def _log_action(self, seat: int, action: Action):
+        """Record an action (before it is applied) for postflop hint lookups."""
+        state = self._table.state
+        player = state.get_player_at_seat(seat)
+        if not player:
+            return
+        t = action.type.value
+        if t == "call":
+            commit_after = player.current_bet + min(player.to_call_amount(state.current_bet), player.stack)
+        elif t in ("bet", "raise"):
+            commit_after = action.amount
+        elif t == "all_in":
+            commit_after = player.current_bet + player.stack
+        else:
+            commit_after = player.current_bet
+        self._action_log.append({
+            "street": state.round,
+            "seat": seat,
+            "pos": self._table.get_position_name(seat),
+            "type": t,
+            "amount": action.amount,
+            "commit_after": commit_after,
+            "facing": state.current_bet,
+            "pot_before": state.pot,
+        })
+
+    def _get_postflop_hint(self, player) -> dict | None:
+        """Solver-based hint from pre-solved flops (data/solver_postflop), if available."""
+        try:
+            if self._postflop_library is None:
+                from strategy.postflop_library import PostflopLibrary
+                self._postflop_library = PostflopLibrary()
+            state = self._table.state
+            board = [self._card_str(c) for c in state.community_cards]
+            hero_cards = [self._card_str(c) for c in player.hand]
+            active = [p for p in state.players if p.is_active]
+            # effective stack at the start of the street, in big blinds
+            eff = min(p.stack + p.current_bet for p in active) / state.bb_amount
+            return self._postflop_library.lookup(
+                self._action_log, player.seat, hero_cards, board,
+                pot_now=state.pot, current_bet=state.current_bet,
+                hero_stack=player.stack, eff_stack_bb=eff,
+            )
+        except Exception:
+            import traceback
+            traceback.print_exc()
             return None
 
     def _record_decision(self, seat: int, action: Action, source: str):

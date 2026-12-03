@@ -98,3 +98,6 @@ verify_*.py
 
 # --- AI coding tool state ---
 .claude/
+
+# Pre-solved TexasSolver flops (large, regenerate with scripts/presolve_flops.py)
+data/solver_postflop/
