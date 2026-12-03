@@ -16,7 +16,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from solver.flops import all_canonical_flops, flop_key  # noqa: E402
-from solver.texas_solver import SPOTS, solve_flop  # noqa: E402
+from solver.texas_solver import PROFILES, SPOTS, solve_flop  # noqa: E402
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "solver_postflop", "100bb", "srp")
 
@@ -26,8 +26,9 @@ def main():
     ap.add_argument("--solver-dir", default="~/TexasSolver", help="TexasSolver repo folder (contains build/console_solver)")
     ap.add_argument("--spots", default=",".join(SPOTS), help=f"comma list, default {','.join(SPOTS)}")
     ap.add_argument("--limit", type=int, default=0, help="stop after N new solves (0 = all)")
-    ap.add_argument("--accuracy", type=float, default=0.5, help="target exploitability %% (lower = slower, better)")
-    ap.add_argument("--max-iter", type=int, default=200)
+    ap.add_argument("--accuracy", type=float, default=1.0, help="target exploitability %% of pot (lower = slower, better)")
+    ap.add_argument("--max-iter", type=int, default=150)
+    ap.add_argument("--profile", default="fast", choices=list(PROFILES), help="bet-size tree (fast = smaller turn/river tree)")
     ap.add_argument("--threads", type=int, default=0, help="0 = all CPU cores")
     args = ap.parse_args()
 
@@ -54,8 +55,9 @@ def main():
             out = os.path.join(out_dir, flop_key(flop) + ".json.gz")
             t0 = time.time()
             try:
-                solve_flop(args.solver_dir, flop, spot, out, accuracy=args.accuracy,
-                           max_iter=args.max_iter, threads=args.threads or None)
+                _, stats = solve_flop(args.solver_dir, flop, spot, out, accuracy=args.accuracy,
+                                      max_iter=args.max_iter, threads=args.threads or None,
+                                      profile=args.profile)
             except KeyboardInterrupt:
                 print("\nstopped; re-run to continue")
                 return
@@ -69,7 +71,9 @@ def main():
             avg = sum(times[-20:]) / len(times[-20:])
             eta_h = avg * (len(todo) - i) / 3600
             size_kb = os.path.getsize(out) / 1024
-            print(f"  [{spot} {i}/{len(todo)}] {flop_key(flop)} {dt:.0f}s {size_kb:.0f}KB | "
+            conv = (f"{stats.get('iterations', '?')} iters, "
+                    f"{stats.get('exploitability', float('nan')):.2f}% expl")
+            print(f"  [{spot} {i}/{len(todo)}] {flop_key(flop)} {dt:.0f}s {size_kb:.0f}KB {conv} | "
                   f"covered {covered / total_weight:.1%} | ETA {eta_h:.1f}h for {spot}")
 
 

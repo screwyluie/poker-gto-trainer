@@ -92,17 +92,26 @@ SPOTS = {
     "CO_BB": ("CO", "BB", CO_OPEN, BB_CALL_VS_CO),
 }
 
-# Flop gets two sizes (the decisions we store); turn/river use one size so the
-# solve stays fast. The stored flop strategy still accounts for later streets.
-DEFAULT_SIZES = {
-    "flop": {"bet": [33, 75], "raise": [60], "allin": True},
-    "turn": {"bet": [66], "raise": [60], "allin": True},
-    "river": {"bet": [66], "raise": [60], "allin": True},
+# Flop gets two sizes (the decisions we store). At 100bb the stack-to-pot ratio
+# is ~18, so every raise size multiplies the tree; later streets therefore get a
+# single bet size and only all-in as a raise in the "fast" profile.
+PROFILES = {
+    "fast": {
+        "flop": {"bet": [33, 75], "raise": [60], "allin": True},
+        "turn": {"bet": [66], "allin": True},
+        "river": {"bet": [66], "allin": True},
+    },
+    "full": {
+        "flop": {"bet": [33, 75], "raise": [60], "allin": True},
+        "turn": {"bet": [66], "raise": [60], "allin": True},
+        "river": {"bet": [66], "raise": [60], "allin": True},
+    },
 }
+DEFAULT_SIZES = PROFILES["fast"]
 
 
 def build_input(board, pot, stack, range_ip, range_oop, out_json,
-                sizes=None, threads=None, accuracy=0.5, max_iter=200,
+                sizes=None, threads=None, accuracy=1.0, max_iter=150,
                 dump_rounds=1):
     """Build the TexasSolver command file text."""
     sizes = sizes or DEFAULT_SIZES
@@ -128,7 +137,7 @@ def build_input(board, pot, stack, range_ip, range_oop, out_json,
         f"set_thread_num {threads}",
         f"set_accuracy {accuracy}",
         f"set_max_iteration {max_iter}",
-        "set_print_interval 10",
+        "set_print_interval 20",
         "set_use_isomorphism 1",
         "start_solve",
         f"set_dump_rounds {dump_rounds}",
@@ -157,7 +166,15 @@ def run_solver(solver_dir, input_text, timeout=3600):
         if proc.returncode != 0 or not os.path.exists(out_json):
             raise RuntimeError(f"console_solver failed ({proc.returncode}): {proc.stderr[-2000:]}")
         with open(out_json) as f:
-            return json.load(f)
+            tree = json.load(f)
+    # last reported iteration / exploitability from the solver log
+    stats = {}
+    for line in proc.stdout.splitlines():
+        if line.startswith("Iter:"):
+            stats["iterations"] = int(line.split(":")[1])
+        elif line.startswith("Total exploitability"):
+            stats["exploitability"] = float(line.split()[2])
+    return tree, stats
 
 
 def compact_tree(node, digits=3):
@@ -186,13 +203,14 @@ def solve_flop(solver_dir, board, spot, out_path, pot=SRP_100BB_POT,
                stack=SRP_100BB_STACK, **kw):
     """Solve one flop for a spot and save it as gzip JSON. Returns the output path."""
     ip_pos, oop_pos, range_ip, range_oop = SPOTS[spot]
+    profile = kw.pop("profile", "fast")
     text = build_input(board, pot, stack, expand_range(range_ip),
-                       expand_range(range_oop), "__OUT__", **kw)
-    tree = run_solver(solver_dir, text)
+                       expand_range(range_oop), "__OUT__", sizes=PROFILES[profile], **kw)
+    tree, stats = run_solver(solver_dir, text)
     data = {
         "meta": {"board": board, "spot": spot, "ip": ip_pos, "oop": oop_pos,
                  "pot": pot, "stack": stack, "solver": "TexasSolver",
-                 "accuracy": kw.get("accuracy", 0.5)},
+                 "profile": profile, "target_accuracy": kw.get("accuracy", 1.0), **stats},
         "tree": compact_tree(tree),
     }
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -200,4 +218,4 @@ def solve_flop(solver_dir, board, spot, out_path, pot=SRP_100BB_POT,
     with gzip.open(tmp, "wt") as f:
         json.dump(data, f, separators=(",", ":"))
     os.replace(tmp, out_path)
-    return out_path
+    return out_path, stats
