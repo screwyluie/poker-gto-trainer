@@ -397,7 +397,10 @@ class MainWindow(QMainWindow):
             "QPushButton:hover { background-color: #3498db; }"
         )
         self._btn_next_hand.clicked.connect(self._on_next_hand)
-        self._btn_next_hand.setVisible(False)
+        # Before the first hand this button starts a new game
+        self._game_started = False
+        self._btn_next_hand.setText("New Game")
+        self._btn_next_hand.setVisible(True)
         bottom_row.addWidget(self._btn_next_hand)
 
         main_layout.addLayout(bottom_row)
@@ -507,6 +510,7 @@ class MainWindow(QMainWindow):
             seats[i].hide()
 
     def _on_new_game(self):
+        self._game_started = True
         self._btn_next_hand.setVisible(False)
 
         # 清除所有筹码
@@ -533,6 +537,9 @@ class MainWindow(QMainWindow):
         self._client.set_num_players(num_players)
 
     def _on_next_hand(self):
+        if not self._game_started:
+            self._on_new_game()
+            return
         self._btn_next_hand.setVisible(False)
         self._client.start_hand()
 
@@ -669,6 +676,7 @@ class MainWindow(QMainWindow):
 
     def _on_hand_ended(self, info: dict):
         self._action_buttons.disable_all()
+        self._btn_next_hand.setText("Next Hand")
         self._btn_next_hand.setVisible(True)
         winner = info.get("winner", "?")
         pot = info.get("pot_size", 0)
