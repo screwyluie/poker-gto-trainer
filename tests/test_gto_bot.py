@@ -315,8 +315,10 @@ class TestBasicPreflopRules:
         assert r["raise"] > 0.5
 
     def test_medium_vs_raise(self):
+        # 99 is in the continue range vs a single raise: it calls or 3-bets, never folds
         r = basic_preflop_rules("99", facing_raise=True)
-        assert r["fold"] > 0
+        assert r["fold"] == 0
+        assert abs(r["raise"] + r["call"] - 1.0) < 1e-9
 
     def test_weak_fold(self):
         r = basic_preflop_rules("72o", facing_raise=False)

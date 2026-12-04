@@ -35,6 +35,13 @@ def format_action(
     if to_invest > player_stack and target.type not in (ActionType.FOLD, ActionType.CHECK):
         target = all_in(player_stack + player_current_bet)
 
+    # Standard sizes for plain "bet"/"raise" are used as-is when legal (the
+    # engine only lists a min-raise and a pot-size raise to snap to)
+    if action_name in ("bet", "raise") and target.type in (ActionType.BET, ActionType.RAISE):
+        same = [a for a in available if a.type == target.type]
+        if same and min(a.amount for a in same) <= target.amount < player_stack + player_current_bet:
+            return target
+
     # Find the best match from available actions
     return _find_best_match(target, available, player_current_bet)
 
@@ -65,6 +72,22 @@ def _compute_target_action(
         pct = int(action_name[6:])
         raise_amount = max(min_raise, int(pot * pct / 100))
         total = current_bet + raise_amount
+        return raise_to(total)
+
+    # Plain "bet" / "raise" (what the preflop and postflop rules return):
+    # use standard sizes. These used to fall through to check/fold below, so
+    # bots silently folded every time their strategy said raise.
+    if action_name in ("bet", "raise"):
+        if current_bet == 0:
+            return bet(max(bb_amount, int(pot * 0.66)))
+        if current_bet <= bb_amount:
+            # Unopened preflop pot: open to 2.5bb, plus 1bb per limper
+            limpers_extra = max(0, pot - int(1.5 * bb_amount))
+            total = int(2.5 * bb_amount) + limpers_extra
+        else:
+            mult = 3.0 if current_bet < 8 * bb_amount else 2.5
+            total = int(current_bet * mult)
+        total = max(total, current_bet + min_raise)
         return raise_to(total)
 
     # Unknown action: default to check/fold

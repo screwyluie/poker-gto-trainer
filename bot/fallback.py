@@ -204,6 +204,9 @@ _VS_RAISE_IP = {
     "QJs",
     # Offsuit: AKo-AQo
     "AKo", "AQo",
+    # Added: hands CO/BTN routinely continue with vs a single open
+    "66", "55", "KTs", "QTs", "JTs", "T9s", "98s", "A5s", "A4s",
+    "KQo", "AJo",
 }
 
 
@@ -211,19 +214,19 @@ _VS_RAISE_IP = {
 # Based on GTO solver outputs for 100bb stacks
 
 # UTG vs 3bet: tightest (value only)
-_VS_3BET_UTG = {"AA", "KK", "QQ", "AKs"}
+_VS_3BET_UTG = {"AA", "KK", "QQ", "JJ", "AKs", "AKo", "AQs"}
 
 # MP vs 3bet: slightly wider (value only)
-_VS_3BET_MP = {"AA", "KK", "QQ", "JJ", "AKs"}
+_VS_3BET_MP = {"AA", "KK", "QQ", "JJ", "TT", "AKs", "AKo", "AQs", "KQs"}
 
 # CO vs 3bet: IP advantage (value only)
-_VS_3BET_CO = {"AA", "KK", "QQ", "JJ", "TT", "AKs"}
+_VS_3BET_CO = {"AA", "KK", "QQ", "JJ", "TT", "99", "AKs", "AKo", "AQs", "AJs", "KQs", "AQo"}
 
 # SB vs 3bet: OOP penalty (value only)
-_VS_3BET_SB = {"AA", "KK", "QQ", "JJ", "AKs"}
+_VS_3BET_SB = {"AA", "KK", "QQ", "JJ", "TT", "AKs", "AKo", "AQs"}
 
 # BTN vs 3bet: IP advantage (value only)
-_VS_3BET_BTN = {"AA", "KK", "QQ", "JJ", "TT", "AKs"}
+_VS_3BET_BTN = {"AA", "KK", "QQ", "JJ", "TT", "99", "AKs", "AKo", "AQs", "AJs", "KQs", "AQo", "ATs", "KJs"}
 
 # BB vs 3bet: widest (11 hands, pot odds + IP)
 # Value hands + bluff hands (A-xs for light 4bets)
@@ -542,6 +545,15 @@ def _get_vs_3bet_frequencies(position: str, hand_type: str) -> tuple[float, floa
     return r_3bet, call, fold
 
 
+def _continue(raise_freq: float, call_freq: float) -> dict[str, float]:
+    """Mix between raising and calling only. A hand that is in the continue
+    range should not also fold part of the time (that just burns equity)."""
+    total = raise_freq + call_freq
+    if total <= 0:
+        return {"call": 1.0, "raise": 0.0, "fold": 0.0}
+    return {"raise": raise_freq / total, "call": call_freq / total, "fold": 0.0}
+
+
 def basic_preflop_rules(hand_name: str, position: str = "",
                         facing_raise: bool = False,
                         bet_ratio: float = 0.0) -> dict[str, float]:
@@ -578,13 +590,7 @@ def basic_preflop_rules(hand_name: str, position: str = "",
 
         # Get position-specific 3bet frequencies
         r_3bet, call, fold = _get_vs_3bet_frequencies(position, hand_type)
-
-        # Sample from the frequencies
-        return {
-            "raise": r_3bet,
-            "call": call,
-            "fold": fold,
-        }
+        return _continue(r_3bet, call)
 
     # === Facing a standard raise (bet_ratio 2-8) ===
     if facing_raise or bet_ratio >= 2:
@@ -596,7 +602,7 @@ def basic_preflop_rules(hand_name: str, position: str = "",
             in_range = _is_in_range(hand_name, _VS_RAISE_BB)
         elif position == "SB":
             in_range = _is_in_range(hand_name, _VS_RAISE_SB)
-        elif position in ("CO", "HJ", "MP", "UTG+1", "LJ", "BTN"):
+        else:  # UTG/MP/CO/BTN or unknown position
             in_range = _is_in_range(hand_name, _VS_RAISE_IP)
 
         if not in_range:
@@ -604,28 +610,15 @@ def basic_preflop_rules(hand_name: str, position: str = "",
 
         # Get position-specific raise frequencies
         r_raise, call, fold = _get_vs_raise_frequencies(position, hand_type)
-
-        # Sample from the frequencies
-        return {
-            "raise": r_raise,
-            "call": call,
-            "fold": fold,
-        }
+        return _continue(r_raise, call)
 
     # === Open raising (no raise in front) ===
     open_range = _OPEN_RANGES.get(position, _OPEN_UTG)
     if _is_in_range(hand_name, open_range):
-        # Premium hands always raise
-        if hand_name in _PREMIUM_HANDS:
-            return {"raise": 1.0, "call": 0.0, "fold": 0.0}
-        # Strong hands mostly raise
-        if hand_name in _STRONG_HANDS:
-            return {"raise": 0.9, "call": 0.1, "fold": 0.0}
-        # Medium hands: mix of raise and fold
-        if hand_name in _MEDIUM_HANDS:
-            return {"raise": 0.7, "call": 0.1, "fold": 0.2}
-        # Weak hands: smaller raise frequency
-        return {"raise": 0.5, "call": 0.1, "fold": 0.4}
+        # Hands in the opening range are opened (raised) every time. The old
+        # rules folded up to 40% and open-limped 10% of in-range hands, which
+        # is not how solver strategies play 6-max.
+        return {"raise": 1.0, "call": 0.0, "fold": 0.0}
 
     # Hand not in open range: fold
     # Exception: BB checks when facing no raise
