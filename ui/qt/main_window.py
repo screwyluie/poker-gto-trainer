@@ -403,6 +403,18 @@ class MainWindow(QMainWindow):
         self._btn_next_hand.setVisible(True)
         bottom_row.addWidget(self._btn_next_hand)
 
+        # After a hand that ended before the river: deal the rest of the board
+        self._btn_run_out = QPushButton("Run It Out")
+        self._btn_run_out.setFixedSize(100, 38)
+        self._btn_run_out.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self._btn_run_out.setStyleSheet(
+            "QPushButton { background-color: #d35400; color: white; border-radius: 4px; }"
+            "QPushButton:hover { background-color: #e67e22; }"
+        )
+        self._btn_run_out.clicked.connect(self._on_run_out)
+        self._btn_run_out.setVisible(False)
+        bottom_row.addWidget(self._btn_run_out)
+
         main_layout.addLayout(bottom_row)
 
         # Dark theme
@@ -512,6 +524,7 @@ class MainWindow(QMainWindow):
     def _on_new_game(self):
         self._game_started = True
         self._btn_next_hand.setVisible(False)
+        self._btn_run_out.setVisible(False)
 
         # 清除所有筹码
         for chip_stack in self._table_surface._chip_widgets.values():
@@ -536,11 +549,25 @@ class MainWindow(QMainWindow):
         self._init_seats_display()
         self._client.set_num_players(num_players)
 
+    def _on_run_out(self):
+        """Deal the remaining board cards after the hand is over (display only)."""
+        self._btn_run_out.setVisible(False)
+        result = self._client.run_it_out()
+        if not result:
+            return
+        board = self._table_surface.get_board()
+        board.set_community_cards(result["board"])
+        board.set_street("river")
+        if result["hero_hand"]:
+            self.statusBar().showMessage(
+                f"Run out: {' '.join(result['board'])} | You would have had: {result['hero_hand']}")
+
     def _on_next_hand(self):
         if not self._game_started:
             self._on_new_game()
             return
         self._btn_next_hand.setVisible(False)
+        self._btn_run_out.setVisible(False)
         self._client.start_hand()
 
     def _on_stack_changed(self, stack_depth: str):
@@ -678,6 +705,8 @@ class MainWindow(QMainWindow):
         self._action_buttons.disable_all()
         self._btn_next_hand.setText("Next Hand")
         self._btn_next_hand.setVisible(True)
+        board_len = len(self._client.get_state_snapshot().get("community_cards", []))
+        self._btn_run_out.setVisible(board_len < 5)
         winner = info.get("winner", "?")
         pot = info.get("pot_size", 0)
         hero_change = info.get("hero_stack_change", 0)

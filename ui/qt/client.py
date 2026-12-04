@@ -114,6 +114,26 @@ class GameClient(QObject):
     def set_num_players(self, n: int):
         self._num_players = n
 
+    def run_it_out(self) -> dict | None:
+        """After a hand ends early, show the rest of the board from the same deck.
+
+        Display only: the hand result, pot and history are not changed.
+        Returns {"board": [card strings], "hero_hand": "Two Pair"} or None.
+        """
+        if not self._table or not self._table.state.is_hand_over:
+            return None
+        state = self._table.state
+        board = list(state.community_cards)
+        if len(board) >= 5:
+            return None
+        board += [self._table.deck.deal() for _ in range(5 - len(board))]
+        result = {"board": [self._card_str(c) for c in board], "hero_hand": ""}
+        hero = state.get_player_at_seat(0)
+        if hero and hero.hand:
+            from engine.evaluator import evaluate_hand
+            result["hero_hand"] = evaluate_hand(hero.hand, board).name
+        return result
+
     def get_state_snapshot(self) -> dict:
         """Return a serializable snapshot of the current game state."""
         if not self._table:
