@@ -4,12 +4,15 @@
 Solves every one of the 1,755 distinct flops for each spot, most common flops
 first. Safe to stop (Ctrl+C) and re-run: finished flops are skipped.
 
+To run it in the background with pause/resume, use scripts/solve_ctl.sh.
+
 Usage (from the project folder):
     python scripts/presolve_flops.py --solver-dir ~/TexasSolver
     python scripts/presolve_flops.py --solver-dir ~/TexasSolver --spots BTN_BB --limit 5
 """
 import argparse
 import os
+import signal
 import sys
 import time
 
@@ -21,7 +24,12 @@ from solver.texas_solver import PROFILES, SPOTS, solve_flop  # noqa: E402
 DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "solver_postflop", "100bb", "srp")
 
 
+def _on_term(*_):
+    raise KeyboardInterrupt  # treat "stop" like Ctrl+C so temp files are cleaned up
+
+
 def main():
+    signal.signal(signal.SIGTERM, _on_term)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--solver-dir", default="~/TexasSolver", help="TexasSolver repo folder (contains build/console_solver)")
     ap.add_argument("--spots", default=",".join(SPOTS), help=f"comma list, default {','.join(SPOTS)}")
