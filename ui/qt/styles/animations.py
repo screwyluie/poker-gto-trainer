@@ -509,8 +509,7 @@ class UIAnimations:
                 alpha = int(value * 255)
                 glow_color = f"rgba(251, 191, 36, {alpha})"
                 self._target.setStyleSheet(
-                    f"SeatWidget {{ border: 2px solid #fbbf24; }}"
-                    f"SeatWidget {{ box-shadow: 0 0 {int(value * 20)}px {glow_color}; }}"
+                    f"SeatWidget {{ border: 2px solid {glow_color}; }}"
                 )
 
         wrapper = GlowWrapper(widget)

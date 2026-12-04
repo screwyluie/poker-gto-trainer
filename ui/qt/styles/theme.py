@@ -215,22 +215,18 @@ class Theme:
     # --- Shadow creators ---
 
     def get_shadow_css(self, size: str = "md") -> str:
-        """Get CSS shadow string."""
-        shadow = getattr(self.shadow, size, self.shadow.md)
-        ox, oy, blur, color = shadow
-        return f"box-shadow: {ox}px {oy}px {blur}px {color};"
+        """Get CSS shadow string.
+
+        Qt stylesheets don't support box-shadow (it only prints 'Unknown property'); use QGraphicsDropShadowEffect for real shadows.
+        """
+        return ""
 
     def get_glow_css(self, type_: str = "hero") -> str:
-        """Get CSS glow string."""
-        if type_ == "hero":
-            glow = self.shadow.glow_hero
-        elif type_ == "current":
-            glow = self.shadow.glow_current
-        else:
-            glow = self.shadow.md
+        """Get CSS glow string.
 
-        ox, oy, blur, color = glow
-        return f"box-shadow: {ox}px {oy}px {blur}px {color};"
+        Qt stylesheets don't support box-shadow (it only prints 'Unknown property'); use QGraphicsDropShadowEffect for real shadows.
+        """
+        return ""
 
     # --- Border styles ---
 

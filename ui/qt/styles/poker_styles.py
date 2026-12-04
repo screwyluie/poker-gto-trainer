@@ -183,10 +183,11 @@ def get_button_style(button_type: str) -> str:
 
 
 def create_shadow_effect() -> str:
-    """Create a drop shadow effect CSS string."""
-    return """
-        box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+    """Create a drop shadow effect CSS string.
+
+    Qt stylesheets don't support box-shadow (it only prints 'Unknown property'); use QGraphicsDropShadowEffect for real shadows.
     """
+    return ""
 
 
 def get_card_highlight_color() -> QColor:

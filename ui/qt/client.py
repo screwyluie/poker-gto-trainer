@@ -325,7 +325,7 @@ class GameClient(QObject):
             action = result.get("action", "")
             return {
                 "strategy": result.get("all_actions", {action: result.get("frequency", 1.0)}),
-                "ev": {action: result.get("ev", 0.0)},
+                "ev": {},  # loader "ev" is a rough equity guess vs a random hand, not EV
                 "recommended_action": action,
                 "hand_name": query.hand_name,
                 "hand_strength": "",

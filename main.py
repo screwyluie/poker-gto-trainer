@@ -14,8 +14,21 @@ else:
 if BASE_PATH not in sys.path:
     sys.path.insert(0, BASE_PATH)
 
+def _is_wsl() -> bool:
+    try:
+        with open("/proc/version") as f:
+            return "microsoft" in f.read().lower()
+    except OSError:
+        return False
+
+
 def run_gui():
     """Run the PyQt6 GUI version."""
+    # Under WSLg, Qt tries the Wayland plugin first, fails, and falls back to
+    # X11 with a warning. Go straight to X11 there (users can still override).
+    if _is_wsl() and "QT_QPA_PLATFORM" not in os.environ:
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+
     from PyQt6.QtWidgets import QApplication
     from ui.qt.main_window import MainWindow
 

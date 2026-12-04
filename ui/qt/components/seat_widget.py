@@ -403,7 +403,6 @@ class SeatWidget(QWidget):
             color: {theme.colors.status_active};
             font-size: {theme.typography.size_xl}px;
             font-weight: {theme.typography.weight_bold};
-            text-shadow: 0 0 10px rgba(16, 185, 129, 0.5);
         """)
         self._win_label.show()
 
