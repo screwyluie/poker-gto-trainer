@@ -322,6 +322,19 @@ class MainWindow(QMainWindow):
         self._stats_toggle_action.triggered.connect(self._toggle_stats_panel)
         view_menu.addAction(self._stats_toggle_action)
 
+        view_menu.addSeparator()
+
+        last_decisions_action = QAction("&Bot Decisions (Last Hand)", self)
+        last_decisions_action.setShortcut("Ctrl+B")
+        last_decisions_action.triggered.connect(self._show_last_bot_decisions)
+        view_menu.addAction(last_decisions_action)
+
+        self._bot_popup_action = QAction("Show Bot Decisions After Every Hand", self)
+        self._bot_popup_action.setCheckable(True)
+        self._bot_popup_action.setChecked(self._settings.get("show_bot_decisions", False))
+        self._bot_popup_action.toggled.connect(self._on_bot_popup_toggled)
+        view_menu.addAction(self._bot_popup_action)
+
     def _setup_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
@@ -549,6 +562,18 @@ class MainWindow(QMainWindow):
         self._init_seats_display()
         self._client.set_num_players(num_players)
 
+    def _show_last_bot_decisions(self):
+        info = getattr(self, "_last_hand_info", None)
+        if not info or not info.get("decisions"):
+            self.statusBar().showMessage("No bot decisions to show yet - finish a hand first")
+            return
+        dlg = BotDecisionDialog(info, self)
+        dlg.show()
+
+    def _on_bot_popup_toggled(self, checked: bool):
+        self._settings["show_bot_decisions"] = checked
+        save_settings(self._settings)
+
     def _on_run_out(self):
         """Deal the remaining board cards after the hand is over (display only)."""
         self._btn_run_out.setVisible(False)
@@ -722,10 +747,10 @@ class MainWindow(QMainWindow):
         if self._stats_panel.isVisible():
             self._update_stats_panel()
 
-        # Show bot decision review dialog
-        if info.get("decisions"):
-            dlg = BotDecisionDialog(info, self)
-            dlg.show()
+        # Bot decision review: kept for View > Bot Decisions; pops up only if enabled
+        self._last_hand_info = info
+        if info.get("decisions") and self._bot_popup_action.isChecked():
+            self._show_last_bot_decisions()
 
     def _on_bot_deciding(self, seat: int):
         seats = self._table_surface.get_seats()
@@ -819,8 +844,10 @@ class MainWindow(QMainWindow):
         for seat, cards in bot_cards.items():
             if seat < len(seats):
                 seat_widget = seats[seat]
-                # Only reveal if bot didn't fold
-                if not seat_widget._is_folded:
+                if seat_widget._is_folded:
+                    # Folded hands are shown face up but faded
+                    seat_widget.reveal_folded_cards(cards[0], cards[1])
+                else:
                     seat_widget._card1.set_card(cards[0], face_up=False)
                     seat_widget._card2.set_card(cards[1], face_up=False)
                     # Flip animations with slight delay
@@ -830,7 +857,9 @@ class MainWindow(QMainWindow):
         # Reveal hero cards
         if hero_cards:
             hero_seat = 0  # Assuming hero is seat 0
-            if hero_seat < len(seats):
+            if hero_seat < len(seats) and seats[hero_seat]._is_folded:
+                seats[hero_seat].reveal_folded_cards(hero_cards[0], hero_cards[1])
+            elif hero_seat < len(seats):
                 seat_widget = seats[hero_seat]
                 seat_widget._card1.set_card(hero_cards[0], face_up=False)
                 seat_widget._card2.set_card(hero_cards[1], face_up=False)

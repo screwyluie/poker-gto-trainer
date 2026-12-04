@@ -321,8 +321,20 @@ class SeatWidget(QWidget):
             }}
         """)
 
+    def reveal_folded_cards(self, card1: str, card2: str):
+        """After the hand: show a folded player's cards face up, faded."""
+        from PyQt6.QtWidgets import QGraphicsOpacityEffect
+        for card, c in ((self._card1, card1), (self._card2, card2)):
+            card.set_card(c, face_up=True)
+            effect = QGraphicsOpacityEffect(card)
+            effect.setOpacity(0.5)
+            card.setGraphicsEffect(effect)
+            card.show()
+
     def clear(self):
         """Reset all displays."""
+        self._card1.setGraphicsEffect(None)
+        self._card2.setGraphicsEffect(None)
         self._card1.clear()
         self._card2.clear()
         self._card1.show()

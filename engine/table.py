@@ -30,7 +30,7 @@ class Table:
         for i in range(num_players):
             stack = stack_bb * bb
             is_human = (i == hero_seat)
-            name = "You" if is_human else f"Bot{i+1}"
+            name = "You" if is_human else f"Bot{i}"  # matches the table labels (Bot1 = seat 1)
             self.state.players.append(Player(
                 name=name, seat=i, stack=stack, is_human=is_human
             ))
