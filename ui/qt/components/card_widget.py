@@ -62,8 +62,12 @@ class CardWidget(QWidget):
         self.update()
 
     def flip_card(self, duration: int = 400, callback=None):
-        """Flip card with smooth animation using easing curve."""
-        anim = QPropertyAnimation(self, b"flip_scale")
+        """Flip the card face up with a smooth animation (always ends face up)."""
+        if self._face_up:
+            if callback:
+                callback()
+            return
+        anim = QPropertyAnimation(self, b"flip_scale", self)
         anim.setDuration(duration)
         anim.setStartValue(1.0)
         anim.setKeyValueAt(0.5, 0.0)
@@ -72,7 +76,7 @@ class CardWidget(QWidget):
         anim.start()
 
         # Change face_up at midpoint
-        QTimer.singleShot(duration // 2, lambda: setattr(self, 'face_up', not self._face_up))
+        QTimer.singleShot(duration // 2, lambda: setattr(self, 'face_up', True))
 
         if callback:
             anim.finished.connect(callback)
