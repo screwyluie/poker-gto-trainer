@@ -166,6 +166,8 @@ class GameClient(QObject):
                 "position": pos_name,
                 "current_bet": state.current_bet,
                 "pot": state.pot,
+                "hero_stack": current.stack,
+                "hero_bet": current.current_bet,
             })
         else:
             # Bot's turn - only process one bot action

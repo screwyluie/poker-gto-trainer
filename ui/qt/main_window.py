@@ -449,7 +449,8 @@ class MainWindow(QMainWindow):
         self._action_buttons.call_clicked.connect(
             lambda amt: self._client.process_hero_action(Action(ActionType.CALL, amt)))
         self._action_buttons.raise_clicked.connect(
-            lambda amt: self._client.process_hero_action(Action(ActionType.RAISE, amt)))
+            lambda amt: self._client.process_hero_action(Action(
+                ActionType.BET if self._action_buttons._current_bet == 0 else ActionType.RAISE, amt)))
         self._action_buttons.all_in_clicked.connect(
             lambda: self._client.process_hero_action(Action(ActionType.ALL_IN, 0)))
 
@@ -628,6 +629,11 @@ class MainWindow(QMainWindow):
 
         can_all_in = any(a[0] == "all_in" for a in available)
         pot = info.get("pot", 0)
+        hero_bet = info.get("hero_bet", 0)
+        if min_raise > 0 and "hero_stack" in info:
+            # The engine only lists min and a suggested pot-size raise; the real
+            # maximum is everything the hero has (raise-to total).
+            max_raise = max(max_raise, hero_bet + info["hero_stack"])
         self._action_buttons.set_actions(
             can_fold=True,
             can_check=has_check,
@@ -636,6 +642,8 @@ class MainWindow(QMainWindow):
             max_raise=max_raise,
             can_all_in=can_all_in,
             pot=pot,
+            current_bet=info.get("current_bet", 0),
+            hero_bet=hero_bet,
         )
         self._status_label.setText("Your turn")
         self._status_label.setStyleSheet("color: #f1c40f; font-weight: bold;")
