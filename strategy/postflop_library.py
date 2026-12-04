@@ -18,6 +18,9 @@ from solver.flops import canonicalize, flop_key, map_cards
 
 DEFAULT_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "solver_postflop", "100bb", "srp")
 OPENERS = ("BTN", "CO")
+# A game bet/raise more than this factor away from every solved size has no
+# good match in the tree (e.g. a 3x raise when only all-in was solved).
+MAX_SIZE_MISMATCH = math.log(2.5)
 
 
 @lru_cache(maxsize=32)
@@ -69,6 +72,8 @@ def _choose(node, entry, commits, tree_pot, game_pot):
         diff = abs(math.log(tree_metric / game_metric))
         if best is None or diff < best_diff:
             best, best_diff = a, diff
+    if best is not None and best_diff > MAX_SIZE_MISMATCH:
+        return None
     return best
 
 

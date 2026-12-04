@@ -101,6 +101,11 @@ PROFILES = {
         "turn": {"bet": [66], "allin": True},
         "river": {"bet": [66], "allin": True},
     },
+    "lean": {
+        "flop": {"bet": [33, 75], "allin": True},
+        "turn": {"bet": [66], "allin": True},
+        "river": {"bet": [66], "allin": True},
+    },
     "full": {
         "flop": {"bet": [33, 75], "raise": [60], "allin": True},
         "turn": {"bet": [66], "raise": [60], "allin": True},

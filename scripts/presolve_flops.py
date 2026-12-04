@@ -27,8 +27,8 @@ def main():
     ap.add_argument("--spots", default=",".join(SPOTS), help=f"comma list, default {','.join(SPOTS)}")
     ap.add_argument("--limit", type=int, default=0, help="stop after N new solves (0 = all)")
     ap.add_argument("--accuracy", type=float, default=1.0, help="target exploitability %% of pot (lower = slower, better)")
-    ap.add_argument("--max-iter", type=int, default=150)
-    ap.add_argument("--profile", default="fast", choices=list(PROFILES), help="bet-size tree (fast = smaller turn/river tree)")
+    ap.add_argument("--max-iter", type=int, default=100)
+    ap.add_argument("--profile", default="lean", choices=list(PROFILES), help="bet-size tree (fast = smaller turn/river tree)")
     ap.add_argument("--threads", type=int, default=0, help="0 = all CPU cores")
     args = ap.parse_args()
 
