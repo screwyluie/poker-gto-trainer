@@ -23,6 +23,10 @@ share/python-wheels/
 *.egg
 MANIFEST
 
+# --- Saved game (closing the game asks to save) ---
+data/saved_game.pkl
+data/saved_game.pkl.tmp
+
 # --- Virtual environments ---
 .venv/
 venv/

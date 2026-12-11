@@ -3,6 +3,9 @@
 Wraps the existing Table/GTOBot engine without modifying them,
 emitting Qt signals for UI updates.
 """
+import os
+import pickle
+
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 
 from engine.table import Table
@@ -10,6 +13,10 @@ from models.action import Action, ActionType
 from bot.gto_bot import GTOBot
 from strategy.loader import StrategyLoader
 from database.session import GameSession
+
+
+SAVE_PATH = os.path.join("data", "saved_game.pkl")
+SAVE_VERSION = 1
 
 
 class GameClient(QObject):
@@ -120,6 +127,87 @@ class GameClient(QObject):
             self._advance_to_next_actor()
         else:
             self._end_hand()
+
+    # ---- save / resume -------------------------------------------------
+
+    def has_game(self) -> bool:
+        return bool(self._table and self._table.hand_number > 0)
+
+    def save_game(self, path: str = SAVE_PATH) -> bool:
+        """Save the whole table (mid-hand included) so it can be resumed."""
+        if not self.has_game():
+            return False
+        data = {
+            "version": SAVE_VERSION,
+            "num_players": self._num_players,
+            "stack_bb": self._stack_bb,
+            "table": self._table,
+            "hand_decisions": self._hand_decisions,
+            "action_log": getattr(self, "_action_log", None),
+        }
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            pickle.dump(data, f)
+        os.replace(tmp, path)
+        return True
+
+    @staticmethod
+    def has_saved_game(path: str = SAVE_PATH) -> bool:
+        return os.path.exists(path)
+
+    @staticmethod
+    def delete_saved_game(path: str = SAVE_PATH):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+    def load_game(self, path: str = SAVE_PATH) -> bool:
+        """Restore a saved table. Call resume() once the UI has been redrawn."""
+        try:
+            with open(path, "rb") as f:
+                data = pickle.load(f)
+            if data.get("version") != SAVE_VERSION:
+                return False
+        except Exception:
+            return False
+        self._num_players = data["num_players"]
+        self._stack_bb = data["stack_bb"]
+        self.new_game()                      # bots, session, loader warmup
+        table = data["table"]
+        self._table = table
+        for seat, bot in self._bots.items():  # point the bots at the restored players
+            bot.player = table.state.get_player_at_seat(seat)
+        self._hand_decisions = data.get("hand_decisions") or []
+        if data.get("action_log") is not None:
+            self._action_log = data["action_log"]
+        self._dealing_cards = False
+        self._previous_street = table.state.round
+        if self._session and not table.state.is_hand_over:
+            self._session.start_hand()
+        return True
+
+    def resume(self):
+        """Continue a loaded hand: hero's turn, next bot, or hand over."""
+        if not self._table:
+            return
+        self._emit_state()
+        if self._table.state.is_hand_over:
+            return
+        self._advance_to_next_actor()
+
+    def last_actions(self) -> dict:
+        """{seat: "call $20"} for this street's most recent action per seat."""
+        if not self._table:
+            return {}
+        street = self._table.state.round
+        out = {}
+        for d in self._hand_decisions:
+            if d.get("street") == street:
+                amt = d.get("amount") or 0
+                out[d["seat"]] = f"{d['action']} ${amt}" if amt else d["action"]
+        return out
 
     def set_num_players(self, n: int):
         self._num_players = n

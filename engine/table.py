@@ -18,6 +18,7 @@ class Table:
         self.sb_amount = sb
         self.bb_amount = bb
         self.num_players = num_players
+        self.stack_bb = stack_bb
         self.hero_seat = hero_seat
         self.deck = Deck()
         self.pot_manager = PotManager()
@@ -49,7 +50,7 @@ class Table:
         for p in self.state.players:
             if p.stack <= 0:
                 # Rebuy for busted players
-                p.stack = 100 * self.bb_amount
+                p.stack = getattr(self, "stack_bb", 100) * self.bb_amount
             p.reset_for_hand()
 
         # Deal hole cards

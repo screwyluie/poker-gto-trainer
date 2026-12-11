@@ -4,7 +4,7 @@ import math
 
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                               QMenuBar, QMenu, QStatusBar, QLabel,
-                              QSizePolicy, QComboBox, QPushButton)
+                              QSizePolicy, QComboBox, QPushButton, QMessageBox)
 from PyQt6.QtCore import Qt, QRectF, QPointF, QTimer, QEasingCurve, QPropertyAnimation
 from PyQt6.QtGui import (QPainter, QColor, QBrush, QPen, QFont, QPainterPath,
                           QLinearGradient, QAction)
@@ -256,6 +256,109 @@ class MainWindow(QMainWindow):
         # Initial GTO panel state
         if not self.gto_hints_enabled:
             self._gto_panel.toggle_visibility()
+
+        # Offer to resume a saved game once the window is up
+        if GameClient.has_saved_game():
+            QTimer.singleShot(300, self._offer_resume)
+
+    # ---- save / resume -------------------------------------------------
+
+    def closeEvent(self, event):
+        """Ask to save the game (if one is going) before closing."""
+        if getattr(self, "_skip_save_prompt", False) or not self._client.has_game():
+            event.accept()
+            return
+        answer = QMessageBox.question(
+            self, "Save game?",
+            "Save this game so you can resume it next time?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes)
+        if answer == QMessageBox.StandardButton.Cancel:
+            event.ignore()
+            return
+        self._bot_delay_timer.stop()
+        if answer == QMessageBox.StandardButton.Yes:
+            try:
+                self._client.save_game()
+            except Exception as e:
+                QMessageBox.warning(self, "Save failed", f"Couldn't save the game:\n{e}")
+                event.ignore()
+                return
+        else:
+            GameClient.delete_saved_game()  # don't offer an older save next time
+        event.accept()
+
+    def _offer_resume(self):
+        answer = QMessageBox.question(
+            self, "Resume game?",
+            "You have a saved game. Load it and pick up where you left off?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            GameClient.delete_saved_game()
+            return
+        if not self._client.load_game():
+            GameClient.delete_saved_game()
+            QMessageBox.warning(self, "Couldn't load",
+                                "The saved game couldn't be loaded, so it was removed.")
+            return
+        self._restore_table_view()
+        self._client.resume()
+
+    def _restore_table_view(self):
+        """Redraw the table from the loaded game state (no deal animations)."""
+        c = self._client
+        state = c._table.state
+        self._num_players = c._num_players
+        self._stack_bb = c._stack_bb
+        for combo, text in ((self._table_combo, None), (self._stack_combo, f"{self._stack_bb}bb")):
+            combo.blockSignals(True)
+            if text is None:
+                combo.setCurrentIndex(0 if self._num_players == 6 else 1)
+            else:
+                combo.setCurrentText(text)
+            combo.blockSignals(False)
+        self._6max_action.setChecked(self._num_players == 6)
+        self._9max_action.setChecked(self._num_players == 9)
+        self._table_surface.setup_seats(self._num_players)
+        self._init_seats_display()
+        for chip_stack in self._table_surface._chip_widgets.values():
+            chip_stack.set_amount(0)
+            chip_stack.hide()
+
+        self._game_started = True
+        seats = self._table_surface.get_seats()
+        hand_over = state.is_hand_over
+        for p in state.players:
+            if p.seat >= len(seats):
+                continue
+            seat = seats[p.seat]
+            seat.clear()
+            seat.set_player(name=p.name, stack=p.stack,
+                            position=c._table.get_position_name(p.seat), is_hero=p.is_human)
+            if not p.is_active:
+                seat.set_active(False)
+                seat.set_folded(True)
+            elif p.hand:
+                seat.set_cards(c._card_str(p.hand[0]), c._card_str(p.hand[1]),
+                               face_up=p.is_human)
+            if p.current_bet > 0 and not hand_over:
+                self._animation_manager.show_bet_chips(p.seat, p.current_bet, "bet")
+        for seat_idx, text in c.last_actions().items():
+            if seat_idx < len(seats) and not seats[seat_idx]._is_folded:
+                seats[seat_idx].set_action(text)
+
+        self._btn_run_out.setVisible(False)
+        if hand_over:
+            self._btn_next_hand.setText("Next Hand")
+            self._btn_next_hand.setVisible(True)
+            self._status_label.setText("Game resumed - hand over")
+        else:
+            self._btn_next_hand.setVisible(False)
+            self._status_label.setText("Game resumed")
+        self._status_label.setStyleSheet("color: #2ecc71;")
+        self.statusBar().showMessage(f"Resumed saved game - hand #{c._table.hand_number}", 5000)
 
     def _setup_menu(self):
         menubar = self.menuBar()
