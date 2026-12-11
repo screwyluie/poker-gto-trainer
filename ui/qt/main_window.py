@@ -912,7 +912,10 @@ class MainWindow(QMainWindow):
             if seat_idx < len(seats):
                 seat = seats[seat_idx]
                 old_stack = seat._stack
-                seat.set_stack(p.get("stack", 0))
+                # No chips left but still in the hand = all-in, not bust
+                seat.set_stack(p.get("stack", 0),
+                               all_in=(p.get("is_active", True)
+                                       and not state.get("is_hand_over", False)))
                 seat.set_bet(p.get("current_bet", 0))
                 seat.set_active(p.get("is_active", True))
                 is_current = (p["seat"] == state.get("current_seat") and

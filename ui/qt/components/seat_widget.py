@@ -248,9 +248,10 @@ class SeatWidget(QWidget):
             self._card1.show()
             self._card2.show()
 
-    def set_stack(self, stack: int):
-        """Set player stack."""
+    def set_stack(self, stack: int, all_in: bool = False):
+        """Set player stack. all_in: no chips left but still in the hand."""
         self._stack = stack
+        self._all_in = all_in
         self._refresh_stack()
 
     def _refresh_stack(self):
@@ -259,6 +260,12 @@ class SeatWidget(QWidget):
             self._stack_label.setText(f"${self._stack}")
             self._stack_label.setStyleSheet(f"""
                 color: {theme.colors.status_active};
+                font-weight: {theme.typography.weight_bold};
+            """)
+        elif getattr(self, "_all_in", False):
+            self._stack_label.setText("ALL-IN")
+            self._stack_label.setStyleSheet(f"""
+                color: {theme.colors.action_raise};
                 font-weight: {theme.typography.weight_bold};
             """)
         else:
