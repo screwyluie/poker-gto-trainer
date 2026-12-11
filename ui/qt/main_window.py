@@ -364,6 +364,7 @@ class MainWindow(QMainWindow):
         selector_bar.addWidget(stack_label)
         self._stack_combo = QComboBox()
         self._stack_combo.addItems(["100bb", "250bb", "400bb", "20bb"])
+        self._stack_combo.setCurrentText(f"{self._stack_bb}bb")  # show the saved choice
         self._stack_combo.setFixedWidth(80)
         self._stack_combo.currentTextChanged.connect(self._on_stack_changed)
         selector_bar.addWidget(self._stack_combo)
@@ -596,8 +597,18 @@ class MainWindow(QMainWindow):
         self._client.start_hand()
 
     def _on_stack_changed(self, stack_depth: str):
+        """Starting stack for new games (it used to only relabel the seats)."""
         self._stack_bb = int(stack_depth.replace("bb", ""))
-        self._init_seats_display()
+        if not hasattr(self, "_client"):
+            return
+        self._client.set_stack_bb(self._stack_bb)
+        self._settings["stack_bb"] = self._stack_bb
+        save_settings(self._settings)
+        if getattr(self, "_game_started", False):
+            self.statusBar().showMessage(
+                f"Stack set to {stack_depth} - it applies when you start a new game (File > New Game)", 6000)
+        else:
+            self._init_seats_display()
 
     def _toggle_gto_hints(self):
         """Toggle GTO hints display and persist to settings."""

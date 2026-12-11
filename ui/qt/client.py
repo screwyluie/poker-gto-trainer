@@ -114,6 +114,10 @@ class GameClient(QObject):
     def set_num_players(self, n: int):
         self._num_players = n
 
+    def set_stack_bb(self, stack_bb: int):
+        """Starting stack (in big blinds) for the next new game."""
+        self._stack_bb = stack_bb
+
     def run_it_out(self) -> dict | None:
         """After a hand ends early, show the rest of the board from the same deck.
 
