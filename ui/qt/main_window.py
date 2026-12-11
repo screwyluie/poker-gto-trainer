@@ -458,6 +458,7 @@ class MainWindow(QMainWindow):
     def _connect_signals(self):
         self._client.state_updated.connect(self._on_state_updated)
         self._client.hero_turn.connect(self._on_hero_turn)
+        self._client.hint_updated.connect(lambda hint: self._gto_panel.update_strategy(hint or None))
         self._client.hand_started.connect(self._on_hand_started)
         self._client.hand_ended.connect(self._on_hand_ended)
         self._client.bot_deciding.connect(self._on_bot_deciding)

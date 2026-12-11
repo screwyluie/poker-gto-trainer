@@ -69,7 +69,7 @@ class DecisionEngine:
         query = build_query(state, player, position_name)
 
         # Level 0: pre-solved TexasSolver flop strategy, when the game provides one
-        if self.solver_lookup is not None and query.street == "flop":
+        if self.solver_lookup is not None and query.street in ("flop", "turn", "river"):
             try:
                 advice = self.solver_lookup(state, player)
             except Exception:

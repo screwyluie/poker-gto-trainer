@@ -92,20 +92,47 @@ def _label(action, p, commits, tree_pot, stack):
     return f"raise {ratio:.1f}x", ("raise", ratio)
 
 
+def _walk(node, street_log, game_pot, tree_pot, solver_id):
+    """Follow one street's logged actions through a compact tree.
+
+    Returns (node, path, commits) or None when the line leaves the tree.
+    """
+    commits = {0: 0.0, 1: 0.0}
+    path = []
+    for entry in street_log:
+        if node is None or node.get("p") != solver_id(entry["seat"]):
+            return None
+        action = _choose(node, entry, commits, tree_pot, game_pot)
+        if action is None:
+            return None
+        p = node["p"]
+        path.append((node, action))
+        if _kind(action) == "CALL":
+            commits[p] = commits[1 - p]
+        else:
+            commits[p] += _amount(action)
+        node = node.get("c", {}).get(action)
+    return node, path, commits
+
+
 class PostflopLibrary:
-    def __init__(self, data_dir=DEFAULT_DIR):
+    def __init__(self, data_dir=DEFAULT_DIR, live=None):
         self.data_dir = data_dir
+        self.live = live  # optional solver.live_solver.LiveSolver for turn/river
 
     def lookup(self, log, hero_seat, hero_cards, board, pot_now, current_bet,
-               hero_stack, eff_stack_bb):
+               hero_stack, eff_stack_bb, hand_id=None, street_pot=None, eff_stack=None):
         """Return a GTOPanel advice dict, or None when there is no solved data.
 
         log: action log entries (dicts) for this hand, see GameClient._log_action.
         hero_cards / board: card strings like "Ah".
         pot_now: pot including bets already made this street.
         current_bet: the bet the hero is facing this street (0 if none).
+        hand_id / street_pot / eff_stack: needed for live turn/river solves
+        (hand number, pot at the start of this street, effective stack left).
+        While a live solve runs, returns {"pending": True, ...}.
         """
-        if len(board) != 3:
+        if len(board) not in (3, 4, 5):
             return None
         spot_info = _detect_spot(log)
         if not spot_info:
@@ -116,33 +143,61 @@ class PostflopLibrary:
         if not 60 <= eff_stack_bb <= 150:
             return None
 
-        canon, perm = canonicalize(board)
+        canon, perm = canonicalize(board[:3])
         spot = f"{opener_pos}_BB"
         path = os.path.join(self.data_dir, spot, flop_key(canon) + ".json.gz")
         if not os.path.exists(path):
             return None
         data = _load(path)
-        meta, node = data["meta"], data["tree"]
-        tree_pot, stack = float(meta["pot"]), float(meta["stack"])
 
         def solver_id(seat):
             return 0 if seat == opener_seat else 1  # 0 = IP (opener), 1 = OOP (BB)
 
-        flop_log = [e for e in log if e["street"] == "flop"]
-        game_pot = flop_log[0]["pot_before"] if flop_log else pot_now
-        commits = {0: 0.0, 1: 0.0}
-        for entry in flop_log:
-            if node is None or node.get("p") != solver_id(entry["seat"]):
+        streets = ["flop", "turn", "river"][:len(board) - 2]
+        tree, meta = data["tree"], data["meta"]
+        tree_pot, stack = float(meta["pot"]), float(meta["stack"])
+        weights = None
+        source = f"TexasSolver · {opener_pos} vs BB SRP flop"
+
+        for i, street in enumerate(streets):
+            street_log = [e for e in log if e["street"] == street]
+            game_pot = street_log[0]["pot_before"] if street_log else (street_pot or pot_now)
+            if i < len(streets) - 1:
+                # Earlier street: walk the whole street to narrow ranges for the next one
+                walked = _walk(tree, street_log, game_pot, tree_pot, solver_id)
+                if walked is None or self.live is None or hand_id is None:
+                    return None
+                _, spath, _ = walked
+                if weights is None:
+                    from solver.live_solver import spot_weights
+                    weights = spot_weights(spot)
+                from solver.live_solver import narrow
+                weights = narrow(weights, spath)
+                # Solve the next street
+                nxt = streets[i + 1]
+                live_board = canon + map_cards(board[3:i + 4], perm)
+                key = (hand_id, nxt)
+                if nxt == streets[-1]:
+                    if not street_pot:
+                        return None  # can't size this street's solve
+                    status, res = self.live.request(key, live_board, street_pot,
+                                                    eff_stack or hero_stack, weights, nxt)
+                else:
+                    status, res = self.live.get(key)  # solved earlier in the hand
+                if status == "pending":
+                    return {"pending": True, "strategy": {}, "street": nxt,
+                            "hand_name": "".join(hero_cards),
+                            "source": f"TexasSolver · solving {nxt}..."}
+                if status != "ready":
+                    return None
+                tree, meta = res["tree"], res["meta"]
+                tree_pot, stack = float(meta["pot"]), float(meta["stack"])
+                source = f"TexasSolver · live {nxt} solve ({meta.get('seconds', '?')}s)"
+                continue
+            walked = _walk(tree, street_log, game_pot, tree_pot, solver_id)
+            if walked is None:
                 return None
-            action = _choose(node, entry, commits, tree_pot, game_pot)
-            if action is None:
-                return None
-            p = node["p"]
-            if _kind(action) == "CALL":
-                commits[p] = commits[1 - p]
-            else:
-                commits[p] += _amount(action)
-            node = node.get("c", {}).get(action)
+            node, _, commits = walked
 
         hero_id = solver_id(hero_seat)
         if node is None or node.get("p") != hero_id:
@@ -178,7 +233,7 @@ class PostflopLibrary:
             "recommended_amount": rec_amount,
             "hand_name": "".join(hero_cards),
             "hand_strength": "",
-            "source": f"TexasSolver · {opener_pos} vs BB SRP flop",
+            "source": source,
             # label -> ("bet", pot fraction) / ("raise", x current bet) / ("allin", None) / None
             "sizing": sizing,
         }

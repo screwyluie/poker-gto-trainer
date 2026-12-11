@@ -109,6 +109,15 @@ class GTOPanel(QWidget):
         """Update the panel with new GTO strategy advice."""
         self._clear_strategy()
 
+        if advice and advice.get("pending"):
+            self._hand_label.setText(f"Hand: {advice.get('hand_name', '')}")
+            self._strength_label.setText("")
+            self._source_label.setText(f"Solving the {advice.get('street', 'street')}...")
+            self._rec_label.setText("")
+            self._rec_amount_label.setText("")
+            self._update_visibility()
+            return
+
         if not advice:
             self._hand_label.setText("No data")
             self._strength_label.setText("")

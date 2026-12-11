@@ -23,6 +23,8 @@ class GameClient(QObject):
     state_updated = pyqtSignal(dict)      # full state snapshot for UI refresh
     bot_deciding = pyqtSignal(int)        # seat of bot currently deciding
     hero_turn = pyqtSignal(dict)          # {available_actions, gto_hint}
+    hint_updated = pyqtSignal(dict)       # refreshed hero hint after a live solve finishes
+    _live_ready = pyqtSignal()            # emitted from the solver thread
     bot_action = pyqtSignal(dict)          # {seat, action_type, amount, position}
     player_folded = pyqtSignal(int)         # seat
     # Animation signals
@@ -35,6 +37,8 @@ class GameClient(QObject):
     def __init__(self, num_players: int = 6, stack_bb: int = 100,
                  parent: QObject | None = None):
         super().__init__(parent)
+        self._hero_waiting = None
+        self._live_ready.connect(self._on_live_ready)  # queued: emitted from a worker thread
         self._num_players = num_players
         self._stack_bb = stack_bb
         self._table: Table | None = None
@@ -76,6 +80,8 @@ class GameClient(QObject):
         self._hand_decisions = []
         self._action_log = []
         state = self._table.start_hand()
+        if getattr(self, "_live_solver", None):
+            self._live_solver.cancel_except(state.hand_number)
         if self._session:
             self._session.start_hand()
         self.hand_started.emit({
@@ -96,6 +102,7 @@ class GameClient(QObject):
         if not self._table or self._table.state.is_hand_over:
             return
         state = self._table.state
+        self._hero_waiting = None
         self._record_decision(0, action, "hero")
         self._log_action(0, action)
 
@@ -187,6 +194,7 @@ class GameClient(QObject):
             available = self._table.get_available_actions()
             pos_name = self._table.get_position_name(current.seat)
             gto_hint = self._get_gto_hint(current, available, pos_name)
+            self._hero_waiting = (current, available, pos_name)
             self.hero_turn.emit({
                 "available_actions": [(a.type.value, a.amount) for a in available],
                 "gto_hint": gto_hint,
@@ -373,22 +381,45 @@ class GameClient(QObject):
             "pot_before": state.pot,
         })
 
+    def _make_live_solver(self):
+        """Background TexasSolver for turn/river, if the solver is installed."""
+        import os
+        from config.settings import load_settings
+        from solver.live_solver import LiveSolver
+        solver_dir = os.environ.get("TEXAS_SOLVER_DIR") or \
+            load_settings().get("texas_solver_dir", "~/TexasSolver")
+        live = LiveSolver(solver_dir, on_ready=lambda key: self._live_ready.emit())
+        self._live_solver = live
+        return live if live.available() else None
+
+    def _on_live_ready(self):
+        """A live solve finished: refresh the hero's hint if they're deciding."""
+        waiting = getattr(self, "_hero_waiting", None)
+        if waiting:
+            hint = self._get_gto_hint(*waiting)
+            self.hint_updated.emit(hint or {})
+
     def _get_postflop_hint(self, player) -> dict | None:
         """Solver-based hint from pre-solved flops (data/solver_postflop), if available."""
         try:
             if self._postflop_library is None:
                 from strategy.postflop_library import PostflopLibrary
-                self._postflop_library = PostflopLibrary()
+                self._postflop_library = PostflopLibrary(live=self._make_live_solver())
             state = self._table.state
             board = [self._card_str(c) for c in state.community_cards]
             hero_cards = [self._card_str(c) for c in player.hand]
             active = [p for p in state.players if p.is_active]
             # effective stack at the start of the street, in big blinds
             eff = min(p.stack + p.current_bet for p in active) / state.bb_amount
+            two = [p for p in active if p.seat in {e["seat"] for e in self._action_log}]
+            eff_chips = min(p.stack + p.current_bet for p in (two or active))
             return self._postflop_library.lookup(
                 self._action_log, player.seat, hero_cards, board,
                 pot_now=state.pot, current_bet=state.current_bet,
                 hero_stack=player.stack, eff_stack_bb=eff,
+                hand_id=state.hand_number,
+                street_pot=state.pot - sum(p.current_bet for p in state.players),
+                eff_stack=eff_chips,
             )
         except Exception:
             import traceback
