@@ -14,10 +14,11 @@ class Player:
     total_bet: int = 0          # total amount bet in the current hand
     is_all_in: bool = False
     last_action: str | None = None
+    is_eliminated: bool = False  # busted with rebuys off: out of the game for good
 
     def reset_for_hand(self):
         self.hand = None
-        self.is_active = True
+        self.is_active = not getattr(self, "is_eliminated", False)
         self.has_acted = False
         self.current_bet = 0
         self.total_bet = 0

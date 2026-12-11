@@ -40,6 +40,7 @@ class GameClient(QObject):
     chips_to_pot = pyqtSignal(dict)         # {amount}
     winner_collects_pot = pyqtSignal(dict)   # {winner_seat, amount}
     showdown_cards = pyqtSignal(dict)        # {seat: [card1, card2], ...}
+    game_over = pyqtSignal(dict)             # {won, place, hands, won_hands, ..., history}
 
     def __init__(self, num_players: int = 6, stack_bb: int = 100,
                  parent: QObject | None = None):
@@ -56,6 +57,11 @@ class GameClient(QObject):
         self._action_log: list[dict] = []   # per-hand action history for postflop hints
         self._postflop_library = None
         self._previous_street = ""  # Track street changes for animation
+        self._rebuy_enabled = True
+        self._game_over = False
+        self._chip_history: list[list[int]] = []   # stacks per seat: start, then after each hand
+        self._hero_results: list[int] = []         # hero's chip change in each hand played
+        self._hand_start_stacks: list[int] = []
 
         # Card dealing animation
         self._card_deal_timer = QTimer()
@@ -67,7 +73,12 @@ class GameClient(QObject):
 
     def new_game(self):
         """Start a new game session."""
-        self._table = Table(num_players=self._num_players, stack_bb=self._stack_bb)
+        self._table = Table(num_players=self._num_players, stack_bb=self._stack_bb,
+                            rebuy_enabled=self._rebuy_enabled)
+        self._game_over = False
+        self._chip_history = [[p.stack for p in self._table.state.players]]
+        self._hero_results = []
+        self._hand_start_stacks = []
         self._shared_loader.warmup(num_players=self._num_players,
                                     stack_depth=f"{self._stack_bb}bb")
         self._bots = {}
@@ -82,6 +93,8 @@ class GameClient(QObject):
 
     def start_hand(self):
         """Deal a new hand with animation."""
+        if self._game_over:
+            return
         if not self._table:
             self.new_game()
         self._hand_decisions = []
@@ -95,6 +108,8 @@ class GameClient(QObject):
             "hand_number": self._table.hand_number,
             "num_players": self._num_players,
         })
+        # Chips each player had going into the hand (after any rebuy, before blinds)
+        self._hand_start_stacks = [p.stack + p.total_bet for p in state.players]
         # Mark dealing before the first state emit so the UI doesn't show hole cards early
         self._dealing_cards = True
         self._emit_state()
@@ -131,7 +146,44 @@ class GameClient(QObject):
     # ---- save / resume -------------------------------------------------
 
     def has_game(self) -> bool:
-        return bool(self._table and self._table.hand_number > 0)
+        return bool(self._table and self._table.hand_number > 0 and not self._game_over)
+
+    def set_rebuy(self, enabled: bool):
+        """Rebuys on: busted players buy back in. Off: they're out of the game."""
+        self._rebuy_enabled = enabled
+        if self._table:
+            self._table.rebuy_enabled = enabled
+
+    def player_names(self) -> list[str]:
+        return [p.name for p in self._table.state.players] if self._table else []
+
+    def _check_game_over(self):
+        """With rebuys off: hero busted = lost; hero is the last one left = won."""
+        if self._rebuy_enabled or not self._table:
+            return
+        hero = self._table.hero
+        left = self._table.players_left()
+        if hero.stack > 0 and len(left) > 1:
+            return
+        won = hero.stack > 0
+        self._game_over = True
+        res = self._hero_results
+        hero_hist = [h[self._table.hero_seat] for h in self._chip_history]
+        self.game_over.emit({
+            "won": won,
+            "place": 1 if won else len(left) + 1,
+            "num_players": self._num_players,
+            "hands": len(res),
+            "hands_won": sum(1 for r in res if r > 0),
+            "hands_lost": sum(1 for r in res if r < 0),
+            "hands_even": sum(1 for r in res if r == 0),
+            "biggest_win": max([r for r in res if r > 0], default=0),
+            "peak": max(hero_hist) if hero_hist else 0,
+            "history": [list(h) for h in self._chip_history],
+            "names": self.player_names(),
+            "hero_seat": self._table.hero_seat,
+            "winner": left[0].name if len(left) == 1 else "",
+        })
 
     def save_game(self, path: str = SAVE_PATH) -> bool:
         """Save the whole table (mid-hand included) so it can be resumed."""
@@ -144,6 +196,10 @@ class GameClient(QObject):
             "table": self._table,
             "hand_decisions": self._hand_decisions,
             "action_log": getattr(self, "_action_log", None),
+            "rebuy_enabled": self._rebuy_enabled,
+            "chip_history": self._chip_history,
+            "hero_results": self._hero_results,
+            "hand_start_stacks": self._hand_start_stacks,
         }
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         tmp = path + ".tmp"
@@ -174,9 +230,17 @@ class GameClient(QObject):
             return False
         self._num_players = data["num_players"]
         self._stack_bb = data["stack_bb"]
+        self._rebuy_enabled = data.get("rebuy_enabled", True)
         self.new_game()                      # bots, session, loader warmup
         table = data["table"]
+        for p in table.state.players:        # saves from before eliminations existed
+            if not hasattr(p, "is_eliminated"):
+                p.is_eliminated = False
+        table.rebuy_enabled = self._rebuy_enabled
         self._table = table
+        self._chip_history = data.get("chip_history") or [[p.stack for p in table.state.players]]
+        self._hero_results = data.get("hero_results") or []
+        self._hand_start_stacks = data.get("hand_start_stacks") or []
         for seat, bot in self._bots.items():  # point the bots at the restored players
             bot.player = table.state.get_player_at_seat(seat)
         self._hand_decisions = data.get("hand_decisions") or []
@@ -262,6 +326,7 @@ class GameClient(QObject):
                     "hand": (self._card_str(p.hand[0]), self._card_str(p.hand[1]))
                             if p.hand and p.is_human else None,
                     "position": self._table.get_position_name(p.seat),
+                    "is_eliminated": getattr(p, "is_eliminated", False),
                 }
                 for p in s.players
             ],
@@ -377,6 +442,15 @@ class GameClient(QObject):
             )
         self.showdown_cards.emit(showdown_data)
 
+        # Chip history / per-hand result, then knock out busted players (rebuys off)
+        stacks = [p.stack for p in self._table.state.players]
+        self._chip_history.append(stacks)
+        if self._hand_start_stacks:
+            hs = self._table.hero_seat
+            self._hero_results.append(stacks[hs] - self._hand_start_stacks[hs])
+        if not self._rebuy_enabled:
+            self._table.update_eliminations()
+
         self.hand_ended.emit({
             "winner": winner_name,
             "pot_size": pot_size,
@@ -385,6 +459,8 @@ class GameClient(QObject):
             "decisions": list(self._hand_decisions),
             "bot_cards": bot_cards,
         })
+        self._emit_state()          # shows OUT on busted seats right away
+        self._check_game_over()
 
     def _emit_state(self):
         snapshot = self.get_state_snapshot()
@@ -566,12 +642,10 @@ class GameClient(QObject):
         if not self._deal_sequence:
             # Order: SB -> BB -> ... -> BTN (clockwise from SB)
             # Each player gets card 1, then card 2
-            sb_seat = state.sb_seat
-            n = self._num_players
+            seats = state.seats_from(state.sb_seat)   # only players still in the game
 
             for card_idx in range(2):  # Card 1 and Card 2
-                for i in range(n):
-                    seat = (sb_seat + i) % n
+                for seat in seats:
                     self._deal_sequence.append({
                         "seat": seat,
                         "card_index": card_idx,

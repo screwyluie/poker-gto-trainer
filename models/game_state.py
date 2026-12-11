@@ -1,6 +1,24 @@
 from dataclasses import dataclass, field
 from models.player import Player
 
+_MIDDLE_9 = ["UTG", "UTG+1", "MP1", "MP2", "LJ", "CO"]
+
+
+def position_names(seated: int, table_size: int = 6) -> list[str]:
+    """Position names clockwise from the button for `seated` players."""
+    if seated <= 1:
+        return ["BTN"][:seated]
+    if seated == 2:
+        return ["BTN/SB", "BB"]
+    middle = seated - 3
+    if middle <= 3:
+        mids = ["UTG", "MP", "CO"][3 - middle:]
+        if middle == 2:
+            mids = ["MP", "CO"]
+    else:
+        mids = ["UTG"] + _MIDDLE_9[-(middle - 1):]
+    return ["BTN", "SB", "BB"] + mids
+
 
 @dataclass
 class GameState:
@@ -25,6 +43,24 @@ class GameState:
 
     def players_who_can_act(self) -> list[Player]:
         return [p for p in self.players if p.can_act()]
+
+    def seated_players(self) -> list[Player]:
+        """Players still in the game (not eliminated)."""
+        return [p for p in self.players if not getattr(p, "is_eliminated", False)]
+
+    def seats_from(self, seat: int) -> list[int]:
+        """Seated players' seats clockwise starting at `seat` (inclusive)."""
+        n = len(self.players)
+        seated = {p.seat for p in self.seated_players()}
+        return [(seat + i) % n for i in range(n) if (seat + i) % n in seated]
+
+    def position_name(self, seat: int) -> str:
+        """Position of `seat` counting only players still in the game."""
+        order = self.seats_from(self.dealer_seat)
+        if seat not in order:
+            return ""
+        names = position_names(len(order), len(self.players))
+        return names[order.index(seat)]
 
     def get_player_at_seat(self, seat: int) -> Player | None:
         for p in self.players:

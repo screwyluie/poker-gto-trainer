@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem
 from ui.qt.client import GameClient
 from ui.qt.shortcuts import ShortcutHandler
 from ui.qt.dialogs.bot_decision_dialog import BotDecisionDialog
+from ui.qt.dialogs.game_over_dialog import GameOverDialog
 from ui.qt.dialogs.settings_dialog import SettingsDialog
 from ui.qt.dialogs.hand_history_dialog import HandHistoryDialog
 from ui.qt.animations import AnimationManager
@@ -213,6 +214,7 @@ class MainWindow(QMainWindow):
 
         self._client = GameClient(num_players=self._num_players,
                                    stack_bb=self._stack_bb)
+        self._client.set_rebuy(self._settings.get("rebuy_enabled", False))
 
         # Initialize database session for recording decisions
         self._session = GameSession(num_players=self._num_players,
@@ -303,6 +305,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Couldn't load",
                                 "The saved game couldn't be loaded, so it was removed.")
             return
+        self._client.set_rebuy(self._rebuy_action.isChecked())  # menu setting wins
         self._restore_table_view()
         self._client.resume()
 
@@ -337,6 +340,7 @@ class MainWindow(QMainWindow):
             seat.clear()
             seat.set_player(name=p.name, stack=p.stack,
                             position=c._table.get_position_name(p.seat), is_hero=p.is_human)
+            seat.set_eliminated(getattr(p, "is_eliminated", False))
             if not p.is_active:
                 seat.set_active(False)
                 seat.set_folded(True)
@@ -398,6 +402,15 @@ class MainWindow(QMainWindow):
 
         settings_menu.addAction(self._6max_action)
         settings_menu.addAction(self._9max_action)
+
+        settings_menu.addSeparator()
+        self._rebuy_action = QAction("Rebuy When Busted", self)
+        self._rebuy_action.setCheckable(True)
+        self._rebuy_action.setChecked(self._settings.get("rebuy_enabled", False))
+        self._rebuy_action.setToolTip("On: busted players buy back in. Off: they're out, "
+                                      "and the game ends when you bust or you're the last one left.")
+        self._rebuy_action.toggled.connect(self._on_rebuy_toggled)
+        settings_menu.addAction(self._rebuy_action)
 
         # View menu
         view_menu = menubar.addMenu("&View")
@@ -565,6 +578,7 @@ class MainWindow(QMainWindow):
         self._client.hand_started.connect(self._on_hand_started)
         self._client.hand_ended.connect(self._on_hand_ended)
         self._client.bot_deciding.connect(self._on_bot_deciding)
+        self._client.game_over.connect(self._on_game_over)
         self._client.bot_action.connect(self._on_bot_action)
         self._client.player_folded.connect(self._on_player_folded)
 
@@ -674,6 +688,32 @@ class MainWindow(QMainWindow):
             return
         dlg = BotDecisionDialog(info, self)
         dlg.show()
+
+    def _on_rebuy_toggled(self, checked: bool):
+        self._settings["rebuy_enabled"] = checked
+        save_settings(self._settings)
+        self._client.set_rebuy(checked)
+        self.statusBar().showMessage(
+            "Rebuys on: busted players buy back in at the next hand" if checked else
+            "Rebuys off: busted players are out - last one standing wins", 5000)
+
+    def _on_game_over(self, info: dict):
+        """Rebuys off and the game is decided: show the result after a beat."""
+        self._game_started = False
+        self._btn_next_hand.setText("New Game")
+        self._btn_next_hand.setVisible(True)
+        self._btn_run_out.setVisible(False)
+        self._action_buttons.disable_all()
+        won = info.get("won")
+        self._status_label.setText("You won the game!" if won else "You're out - game over")
+        self._status_label.setStyleSheet("color: #f1c40f;" if won else "color: #e74c3c;")
+        GameClient.delete_saved_game()
+        QTimer.singleShot(1500, lambda: self._show_game_over(info))
+
+    def _show_game_over(self, info: dict):
+        dlg = GameOverDialog(info, self)
+        if dlg.exec():
+            self._on_new_game()
 
     def _on_bot_popup_toggled(self, checked: bool):
         self._settings["show_bot_decisions"] = checked
@@ -1021,6 +1061,7 @@ class MainWindow(QMainWindow):
                                        and not state.get("is_hand_over", False)))
                 seat.set_bet(p.get("current_bet", 0))
                 seat.set_active(p.get("is_active", True))
+                seat.set_eliminated(p.get("is_eliminated", False))
                 is_current = (p["seat"] == state.get("current_seat") and
                               not state.get("is_hand_over", False))
                 seat.set_current(is_current)

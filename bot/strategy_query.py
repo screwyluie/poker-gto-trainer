@@ -98,34 +98,14 @@ def _closest_stack_depth(stack_bb: int) -> str:
 
 
 def _infer_position(state: GameState, player: Player) -> str:
-    """Infer position name from seat offset relative to dealer."""
-    n = len(state.players)
-    if n == 0:
+    """Position name relative to the dealer, counting only players still in the game."""
+    if not state.players:
         return "BTN"
-
-    dealer = state.dealer_seat
-    offset = (player.seat - dealer) % n
-
-    if n <= 2:
-        names = ["BTN/SB", "BB"]
-        return names[min(offset, len(names) - 1)]
-
-    if n == 6:
-        names = _POSITIONS_6
-    elif n >= 7:
-        names = ["BTN", "SB", "BB", "UTG", "UTG+1", "LJ", "HJ", "CO"][:n]
-    elif n == 5:
-        names = ["BTN", "SB", "BB", "UTG", "CO"]
-    elif n == 4:
-        names = ["BTN", "SB", "BB", "CO"]
-    else:
-        names = ["BTN/SB", "BB", "CO"]
-
-    return names[min(offset, len(names) - 1)]
+    return state.position_name(player.seat) or "BTN"
 
 
 def _infer_is_ip(position: str, state: GameState, player: Player) -> bool:
     """Determine if player is in position (IP) postflop."""
     # BTN and CO are IP vs BB; everyone else is OOP
-    ip_positions = {"BTN", "CO"}
+    ip_positions = {"BTN", "CO", "BTN/SB"}
     return position in ip_positions

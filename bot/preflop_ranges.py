@@ -79,6 +79,9 @@ OPEN = {
                   "A2o+,K8o+,K7o:0.5,Q9o+,Q8o:0.5,J8o+,T8o+,98o,87o:0.5"),
     "SB": _chart("22+,A2s+,K2s+,Q5s+,J7s+,T7s+,97s+,86s+,75s+,65s,54s,"
                  "A2o+,K8o+,Q9o+,J9o+,T9o"),
+    # Heads-up button (also the small blind): opens most hands
+    "BTN/SB": _chart("22+,A2s+,K2s+,Q2s+,J3s+,T5s+,95s+,85s+,74s+,63s+,53s+,43s,"
+                     "A2o+,K3o+,Q6o+,J7o+,T7o+,97o+,87o,76o:0.5"),
     # BB with the option in a limped pot: raise strong hands, check the rest
     "BB": _chart("88+,ATs+,KTs+,QJs,AJo+,KQo"),
 }
@@ -125,6 +128,8 @@ def raiser_position(state) -> str:
     seat = getattr(state, "last_raiser_seat", None)
     if seat is None:
         return ""
+    if hasattr(state, "position_name"):
+        return state.position_name(seat)
     n = len(state.players)
     if n == 6:
         return POSITIONS_6MAX[(seat - state.dealer_seat) % n]

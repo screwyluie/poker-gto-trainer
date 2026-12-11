@@ -14,11 +14,12 @@ from engine.evaluator import evaluate_showdown
 
 class Table:
     def __init__(self, num_players: int = 6, sb: int = 5, bb: int = 10,
-                 stack_bb: int = 100, hero_seat: int = 0):
+                 stack_bb: int = 100, hero_seat: int = 0, rebuy_enabled: bool = True):
         self.sb_amount = sb
         self.bb_amount = bb
         self.num_players = num_players
         self.stack_bb = stack_bb
+        self.rebuy_enabled = rebuy_enabled  # off: busted players are out of the game
         self.hero_seat = hero_seat
         self.deck = Deck()
         self.pot_manager = PotManager()
@@ -46,32 +47,33 @@ class Table:
         self.deck.reset()
         self.pot_manager.reset()
 
-        # Reset players
+        # Busted players rebuy, or (rebuys off) are out of the game
+        self.update_eliminations()
         for p in self.state.players:
-            if p.stack <= 0:
-                # Rebuy for busted players
-                p.stack = getattr(self, "stack_bb", 100) * self.bb_amount
             p.reset_for_hand()
 
-        # Deal hole cards
-        for p in self.state.players:
+        # Deal hole cards to players still in the game
+        for p in self.state.seated_players():
             p.hand = self.deck.deal_hand()
 
         # Rotate dealer button clockwise (skip first hand)
         if self.hand_number > 1:
             self.advance_dealer()
+        elif getattr(self.state.get_player_at_seat(self.dealer_seat), "is_eliminated", False):
+            self.advance_dealer()
 
-        # Set dealer, SB, BB
+        # Set dealer, SB, BB (counting only seated players)
         self.state.dealer_seat = self.dealer_seat
         self.state.hand_number = self.hand_number
+        order = self.state.seats_from(self.dealer_seat)
 
-        if self.num_players == 2:
+        if len(order) == 2:
             # Heads-up: dealer/SB is the same, BB is the other
-            self.state.sb_seat = self.dealer_seat
-            self.state.bb_seat = (self.dealer_seat + 1) % self.num_players
+            self.state.sb_seat = order[0]
+            self.state.bb_seat = order[1]
         else:
-            self.state.sb_seat = (self.dealer_seat + 1) % self.num_players
-            self.state.bb_seat = (self.dealer_seat + 2) % self.num_players
+            self.state.sb_seat = order[1]
+            self.state.bb_seat = order[2]
 
         # Post blinds
         sb_player = self.state.get_player_at_seat(self.state.sb_seat)
@@ -96,14 +98,31 @@ class Table:
         bb_player.has_acted = False
 
         # First to act preflop
-        if self.num_players == 2:
+        if len(order) == 2:
             # Heads-up: dealer/SB acts first preflop
             self.state.current_seat = self.state.sb_seat
         else:
-            # UTG (player after BB)
-            self.state.current_seat = (self.state.bb_seat + 1) % self.num_players
+            # UTG (next seated player after BB; the button when 3-handed)
+            self.state.current_seat = order[3 % len(order)]
+        # A short-stacked blind may already be all-in; skip anyone who can't act
+        self._ensure_valid_current_seat()
 
         return self.state
+
+    def update_eliminations(self):
+        """Busted players rebuy, or with rebuys off, are marked out of the game."""
+        for p in self.state.players:
+            if p.stack <= 0:
+                if self.rebuy_enabled:
+                    p.stack = getattr(self, "stack_bb", 100) * self.bb_amount
+                    p.is_eliminated = False
+                else:
+                    p.is_eliminated = True
+
+    def players_left(self) -> list[Player]:
+        """Players with chips who are still in the game."""
+        return [p for p in self.state.players
+                if not getattr(p, "is_eliminated", False) and p.stack > 0]
 
     def _post_blind(self, player: Player, amount: int):
         actual = min(amount, player.stack)
@@ -253,40 +272,17 @@ class Table:
         }
 
     def advance_dealer(self):
-        """Move the dealer button to the next active player."""
+        """Move the dealer button to the next player still in the game."""
         num = self.num_players
         for _ in range(num):
             self.dealer_seat = (self.dealer_seat + 1) % num
             p = self.state.get_player_at_seat(self.dealer_seat)
-            if p and p.stack > 0:
+            if p and p.stack > 0 and not getattr(p, "is_eliminated", False):
                 break
 
     def get_showdown_results(self) -> dict | None:
         return getattr(self, '_last_showdown', None)
 
     def get_position_name(self, seat: int) -> str:
-        """Get position name for a seat relative to dealer."""
-        n = self.num_players
-        dealer = self.state.dealer_seat
-
-        # 2人桌
-        if n == 2:
-            if seat == dealer:
-                return "BTN/SB"
-            return "BB"
-
-        # 6人桌: 顺时针顺序从 BTN 开始
-        # BTN → SB → BB → UTG → MP → CO
-        if n == 6:
-            positions = ["BTN", "SB", "BB", "UTG", "MP", "CO"]
-            idx = (seat - dealer) % n
-            return positions[idx]
-
-        # 9人桌: 顺时针顺序从 BTN 开始
-        # BTN → SB → BB → UTG → UTG+1 → MP1 → MP2 → LJ → CO
-        if n == 9:
-            positions = ["BTN", "SB", "BB", "UTG", "UTG+1", "MP1", "MP2", "LJ", "CO"]
-            idx = (seat - dealer) % n
-            return positions[idx]
-
-        return f"Seat{seat}"
+        """Position name for a seat, counting only players still in the game."""
+        return self.state.position_name(seat)

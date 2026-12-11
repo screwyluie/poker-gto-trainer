@@ -110,6 +110,7 @@ class SeatWidget(QWidget):
         self._current_bet = 0
         self._last_action = ""
         self._face_up = False
+        self._eliminated = False
 
         self._setup_ui()
 
@@ -230,6 +231,33 @@ class SeatWidget(QWidget):
 
         self._refresh_badge()
         self._refresh_stack()
+        if self._eliminated:
+            self._apply_eliminated()
+
+    def set_eliminated(self, eliminated: bool):
+        """Out of the game (busted, no rebuy): seat stays but is clearly empty."""
+        if eliminated == self._eliminated:
+            if eliminated:
+                self._apply_eliminated()
+            return
+        self._eliminated = eliminated
+        if eliminated:
+            self._apply_eliminated()
+        else:
+            self._pos_badge.show()
+            self.set_player(self._name, self._stack, self._position, self._is_hero)
+
+    def _apply_eliminated(self):
+        self._card1.hide()
+        self._card2.hide()
+        self._pos_badge.hide()
+        self._bet_label.setText("")
+        self._action_label.setText("")
+        self._name_label.setStyleSheet(
+            "color: #6c7a89; text-decoration: line-through; "
+            f"font-weight: {theme.typography.weight_semibold};")
+        self._refresh_stack()
+        self._badge.set_state(self._is_hero, False, False)
 
     def set_cards(self, card1: str | None = None, card2: str | None = None,
                   face_up: bool | None = None):
@@ -241,7 +269,7 @@ class SeatWidget(QWidget):
         self._card2.set_card(card2, self._face_up)
 
         # Update card visibility based on fold state
-        if self._is_folded:
+        if self._is_folded or self._eliminated:
             self._card1.hide()
             self._card2.hide()
         else:
@@ -256,6 +284,12 @@ class SeatWidget(QWidget):
 
     def _refresh_stack(self):
         """Refresh stack label display."""
+        if getattr(self, "_eliminated", False):
+            self._stack_label.setText("OUT")
+            self._stack_label.setStyleSheet(
+                "color: #f5b7b1; background-color: #641e16; border-radius: 4px; "
+                f"padding: 0px 6px; font-weight: {theme.typography.weight_bold};")
+            return
         if self._stack > 0:
             self._stack_label.setText(f"${self._stack}")
             self._stack_label.setStyleSheet(f"""
@@ -290,6 +324,8 @@ class SeatWidget(QWidget):
 
     def set_action(self, action: str):
         """Set last action display."""
+        if self._eliminated:
+            return
         self._last_action = action
         self._action_label.setText(action)
         color = theme.get_action_color(action)
@@ -297,7 +333,7 @@ class SeatWidget(QWidget):
 
     def set_current(self, is_current: bool):
         """Set whether it's this player's turn."""
-        self._is_current = is_current
+        self._is_current = is_current and not self._eliminated
         self._refresh_badge()
 
     def set_active(self, is_active: bool):
