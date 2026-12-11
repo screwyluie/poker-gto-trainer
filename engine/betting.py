@@ -84,6 +84,10 @@ class BettingRound:
                     suggested = min(pot_bet, max_bet)
                     if suggested >= min_bet:
                         actions.append(Action(ActionType.BET, suggested))
+            # Going all-in is always an option when you have chips
+            # (it used to be offered only when facing a bet)
+            if player.stack > 0:
+                actions.append(Action(ActionType.ALL_IN, player.stack))
         else:
             # Facing a bet
             actions.append(Action(ActionType.FOLD))
