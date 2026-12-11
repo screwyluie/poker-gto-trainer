@@ -556,76 +556,24 @@ def _continue(raise_freq: float, call_freq: float) -> dict[str, float]:
 
 def basic_preflop_rules(hand_name: str, position: str = "",
                         facing_raise: bool = False,
-                        bet_ratio: float = 0.0) -> dict[str, float]:
-    """Level 3 preflop fallback: GTO-aligned strategy with proper mixed frequencies.
+                        bet_ratio: float = 0.0,
+                        raiser_position: str = "") -> dict[str, float]:
+    """Preflop strategy from position-aware 6-max charts (bot/preflop_ranges.py).
 
     Args:
         hand_name: Hand key like 'AKs', 'TT', 'J2o'
         position: Position name
         facing_raise: Whether facing a raise
-        bet_ratio: current_bet / bb ratio (0=open, 3-5=std raise, 10+=large/4bet, 50+=allin)
+        bet_ratio: current_bet / bb ratio (<=1 open, <=5 raise, <=15 3-bet, <50 4-bet, else all-in)
+        raiser_position: Position of the last raiser, if known
 
     Returns: action probability dict like {"raise": 0.8, "call": 0.2, "fold": 0.0}.
     """
-    # === Facing an all-in (bet_ratio >= 50 = 50bb+ shove) ===
-    if bet_ratio >= 50:
-        if hand_name in _VS_ALLIN_CONTINUE:
-            return {"call": 1.0, "fold": 0.0}
-        return {"fold": 1.0}
-
-    # === Facing a 4bet (bet_ratio >= 15) ===
-    if bet_ratio >= 15:
-        if hand_name in _VS_4BET_CONTINUE:
-            return {"call": 0.7, "raise": 0.3, "fold": 0.0}
-        return {"fold": 1.0}
-
-    # === Facing a 3bet (bet_ratio >= 8) ===
-    if bet_ratio >= 8:
-        # Check if hand is in the position's vs-3bet continue range
-        vs_3bet_range = _VS_3BET_RANGES.get(position, _VS_3BET_BB)
-        if not _is_in_range(hand_name, vs_3bet_range):
-            return {"fold": 1.0}
-
-        hand_type = _classify_hand(hand_name)
-
-        # Get position-specific 3bet frequencies
-        r_3bet, call, fold = _get_vs_3bet_frequencies(position, hand_type)
-        return _continue(r_3bet, call)
-
-    # === Facing a standard raise (bet_ratio 2-8) ===
-    if facing_raise or bet_ratio >= 2:
-        hand_type = _classify_hand(hand_name)
-
-        # First check if hand is in the position's vs-raise range
-        in_range = False
-        if position == "BB":
-            in_range = _is_in_range(hand_name, _VS_RAISE_BB)
-        elif position == "SB":
-            in_range = _is_in_range(hand_name, _VS_RAISE_SB)
-        else:  # UTG/MP/CO/BTN or unknown position
-            in_range = _is_in_range(hand_name, _VS_RAISE_IP)
-
-        if not in_range:
-            return {"fold": 1.0}
-
-        # Get position-specific raise frequencies
-        r_raise, call, fold = _get_vs_raise_frequencies(position, hand_type)
-        return _continue(r_raise, call)
-
-    # === Open raising (no raise in front) ===
-    open_range = _OPEN_RANGES.get(position, _OPEN_UTG)
-    if _is_in_range(hand_name, open_range):
-        # Hands in the opening range are opened (raised) every time. The old
-        # rules folded up to 40% and open-limped 10% of in-range hands, which
-        # is not how solver strategies play 6-max.
-        return {"raise": 1.0, "call": 0.0, "fold": 0.0}
-
-    # Hand not in open range: fold
-    # Exception: BB checks when facing no raise
-    if position == "BB" and bet_ratio <= 1.0:
-        return {"check": 1.0, "fold": 0.0}
-
-    return {"fold": 1.0}
+    from bot.preflop_ranges import preflop_strategy, scenario_from_bet_ratio
+    scenario = scenario_from_bet_ratio(facing_raise, bet_ratio)
+    if facing_raise and scenario == "open_raise":
+        scenario = "vs_raise"  # facing a raise but the size wasn't given
+    return preflop_strategy(hand_name, position, scenario, raiser_position)
 
 
 def basic_postflop_rules(hand: tuple[int, int] | None, board: list[int] | None = None,

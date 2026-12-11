@@ -156,8 +156,10 @@ class DecisionEngine:
                      player: Player, available: list[Action]) -> tuple[Action, str]:
         """Level 3: rule-based fallback."""
         if query.street == "preflop":
+            from bot.preflop_ranges import raiser_position
             facing_raise = query.scenario in ("vs_raise", "vs_3bet", "4bet", "allin")
-            actions = basic_preflop_rules(query.hand_name, query.position, facing_raise, query.bet_ratio)
+            actions = basic_preflop_rules(query.hand_name, query.position, facing_raise,
+                                          query.bet_ratio, raiser_position(state))
         else:
             # Postflop: convert hand_name to treys tuple for GTO module
             hand_tuple = None

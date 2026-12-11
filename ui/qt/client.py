@@ -314,22 +314,26 @@ class GameClient(QObject):
             query = build_query(state, player, pos_name)
             if query.street != "preflop":
                 return self._get_postflop_hint(player)
-            result = self._shared_loader.query_action(
-                hand_name=query.hand_name, position=query.position,
-                num_players=query.num_players, stack_depth=query.stack_depth,
-                scenario=query.scenario,
-            )
-            if not result:
+            # Same position-aware charts the bots use
+            from bot.preflop_ranges import preflop_strategy, raiser_position
+            raiser = raiser_position(state) if query.scenario != "open_raise" else ""
+            strategy = preflop_strategy(query.hand_name, query.position, query.scenario, raiser)
+            strategy = {a: f for a, f in strategy.items() if f > 0}
+            if not strategy:
                 return None
-            # Convert loader output to the format GTOPanel expects
-            action = result.get("action", "")
+            action = max(strategy, key=strategy.get)
+            labels = {"open_raise": "open", "vs_raise": "vs raise", "vs_3bet": "vs 3-bet",
+                      "4bet": "vs 4-bet", "allin": "vs all-in"}
+            src = f"Preflop chart: {query.position} {labels.get(query.scenario, query.scenario)}"
+            if raiser:
+                src += f" from {raiser}"
             return {
-                "strategy": result.get("all_actions", {action: result.get("frequency", 1.0)}),
-                "ev": {},  # loader "ev" is a rough equity guess vs a random hand, not EV
+                "strategy": strategy,
+                "ev": {},
                 "recommended_action": action,
                 "hand_name": query.hand_name,
                 "hand_strength": "",
-                "source": f"{query.position} {query.scenario}".strip(),
+                "source": src,
             }
         except Exception:
             return None
