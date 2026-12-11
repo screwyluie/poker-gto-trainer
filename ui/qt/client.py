@@ -62,7 +62,10 @@ class GameClient(QObject):
         self._bots = {}
         for p in self._table.state.players:
             if not p.is_human:
-                self._bots[p.seat] = GTOBot(p, loader=self._shared_loader)
+                bot = GTOBot(p, loader=self._shared_loader)
+                # Bots play pre-solved TexasSolver flops too, when the spot is covered
+                bot.engine.solver_lookup = lambda state, player: self._get_postflop_hint(player)
+                self._bots[p.seat] = bot
         self._session = GameSession(num_players=self._num_players,
                                      stack_depth=f"{self._stack_bb}bb")
 
@@ -198,6 +201,8 @@ class GameClient(QObject):
             bot = self._bots.get(current.seat)
             if not bot:
                 bot = GTOBot(current, loader=self._shared_loader)
+                bot.engine.solver_lookup = lambda state, player: self._get_postflop_hint(player)
+                self._bots[current.seat] = bot
 
             self.bot_deciding.emit(current.seat)
             available = self._table.get_available_actions()

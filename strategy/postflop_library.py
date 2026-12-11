@@ -179,4 +179,6 @@ class PostflopLibrary:
             "hand_name": "".join(hero_cards),
             "hand_strength": "",
             "source": f"TexasSolver · {opener_pos} vs BB SRP flop",
+            # label -> ("bet", pot fraction) / ("raise", x current bet) / ("allin", None) / None
+            "sizing": sizing,
         }

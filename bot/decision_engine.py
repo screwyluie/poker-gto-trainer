@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from models.game_state import GameState
 from models.player import Player
-from models.action import Action
+from models.action import Action, ActionType
 from strategy.loader import StrategyLoader
 from bot.strategy_query import StrategyQuery, build_query
 from bot.mixed_strategy import sample_action
@@ -57,6 +57,9 @@ class DecisionEngine:
         # than the actual board, and ignores whether the bot faces a bet. So,
         # as for preflop, postflop decisions use the rules unless asked otherwise.
         self.use_postflop_lookup = use_postflop_lookup
+        # Optional callable(state, player) -> solver advice dict (set by the game
+        # client when pre-solved flops are available); see _solver_action.
+        self.solver_lookup = None
         self.stats = DecisionStats()
         self._available_strategies: list[dict] = []
 
@@ -64,6 +67,18 @@ class DecisionEngine:
                position_name: str = "") -> tuple[Action, str]:
         """Make a decision. Returns (action, source) where source is lookup/closest/fallback."""
         query = build_query(state, player, position_name)
+
+        # Level 0: pre-solved TexasSolver flop strategy, when the game provides one
+        if self.solver_lookup is not None and query.street == "flop":
+            try:
+                advice = self.solver_lookup(state, player)
+            except Exception:
+                advice = None
+            if advice:
+                action = self._solver_action(advice, state, player, available)
+                if action is not None:
+                    self._record("solver")
+                    return action, "solver"
 
         # Level 1: Direct lookup
         action, source = self._try_lookup(query, state, player, available)
@@ -77,6 +92,45 @@ class DecisionEngine:
 
         # Level 3: Fallback rules
         return self._do_fallback(query, state, player, available)
+
+    def _solver_action(self, advice: dict, state: GameState, player: Player,
+                       available: list[Action]) -> Action | None:
+        """Sample from a solver strategy and turn the chosen label into a legal action."""
+        strategy = {k: v for k, v in advice.get("strategy", {}).items() if v > 0}
+        if not strategy:
+            return None
+        label = sample_action(strategy, deterministic=self.deterministic)
+        size = advice.get("sizing", {}).get(label)
+        by_type = {}
+        for a in available:
+            by_type.setdefault(a.type, []).append(a)
+        max_total = player.stack + player.current_bet
+
+        def first(t):
+            return by_type[t][0] if t in by_type else None
+
+        if label == "check":
+            return first(ActionType.CHECK) or first(ActionType.CALL)
+        if label == "call":
+            return first(ActionType.CALL) or first(ActionType.ALL_IN) or first(ActionType.CHECK)
+        if label == "fold":
+            return first(ActionType.FOLD) or first(ActionType.CHECK)
+        if label == "all-in" or (size and size[0] == "allin"):
+            return first(ActionType.ALL_IN)
+        if size:
+            kind, x = size
+            if kind == "bet":
+                amount, atype = int(round(x * state.pot)), ActionType.BET
+            else:
+                amount, atype = int(round(x * state.current_bet)), ActionType.RAISE
+            if amount >= max_total:
+                return first(ActionType.ALL_IN)
+            legal = by_type.get(atype)
+            if not legal:
+                return first(ActionType.ALL_IN)
+            amount = max(amount, min(a.amount for a in legal))
+            return Action(atype, amount)
+        return None
 
     def _try_lookup(self, query: StrategyQuery, state: GameState,
                     player: Player, available: list[Action]) -> tuple[Action | None, str]:
