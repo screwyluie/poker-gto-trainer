@@ -68,6 +68,11 @@ def spot_weights(spot):
     return {0: preflop_weights(range_ip), 1: preflop_weights(range_oop)}
 
 
+OFF_TREE_MIN_COMBOS = 3.0   # narrowed range smaller than this = action is off-tree
+OFF_TREE_FRACTION = 0.01
+OFF_TREE_FLOOR = 0.1
+
+
 def narrow(weights, path):
     """Weight each player's combos by how often they take the actions on `path`.
 
@@ -78,9 +83,21 @@ def narrow(weights, path):
         p = node["p"]
         idx = node["a"].index(action)
         strat = node["s"]
-        for combo in list(out[p]):
+        before = out[p]
+        after = {}
+        for combo, w in before.items():
             freqs = strat.get(combo) or strat.get(combo[2:] + combo[:2])
-            out[p][combo] *= freqs[idx] if freqs else 0.0
+            after[combo] = w * (freqs[idx] if freqs else 0.0)
+        if sum(after.values()) < max(OFF_TREE_MIN_COMBOS, OFF_TREE_FRACTION * sum(before.values())):
+            # The solver (almost) never takes this action - e.g. BTN checking back a
+            # flop it range-bets. A real player just did, so keep a plausible range:
+            # hands the solver likes for this action count more, but none drop out.
+            after = {}
+            for combo, w in before.items():
+                freqs = strat.get(combo) or strat.get(combo[2:] + combo[:2])
+                f = freqs[idx] if freqs else 0.0
+                after[combo] = w * (OFF_TREE_FLOOR + f) / (OFF_TREE_FLOOR + 1.0)
+        out[p] = after
     return out
 
 
