@@ -41,6 +41,7 @@ class HandCategory(Enum):
     STRAIGHT_FLUSH = "straight_flush"
     HIGH_CARD = "high_card"         # High card only
     DRAW = "draw"                   # Strong draws (OESD, FD+)
+    WEAK_DRAW = "weak_draw"         # Gutshots, two overcards
 
 
 class BoardTexture(Enum):
@@ -57,147 +58,128 @@ class BoardTexture(Enum):
 
 
 class HandClassifier:
-    """Classifies hands into strength categories."""
+    """Classifies a hand on a board into a strength category.
 
-    # Premium hands (always strong)
-    _PREMIUM_OVERPAIRS = {14: [14], 13: [13], 12: [12]}  # AA, KK, QQ
+    Card ranks come from treys' Card.get_rank_int: 0 = deuce ... 12 = ace.
+    Only made hands the hero actually contributes to count (a pair on the
+    board alone is not "our" pair).
+    """
 
-    # Strong hands
-    _STRONG_HANDS = [11, 10]  # JJ, TT
-
-    # Top pair kickers
-    _TOP_PAIR_KICKERS = [14, 13, 12]  # A, K, Q kickers
+    _GOOD_KICKER = 10  # queen or better counts as a good top-pair kicker
 
     @staticmethod
     def classify(hand: list[int], board: list[int]) -> HandCategory:
-        """Classify a hand based on hole cards and board."""
         if not board:
             return HandCategory.HIGH_CARD
-
-        # Use treys to evaluate hand strength
         from treys import Evaluator
-        evaluator = Evaluator()
+        ev = Evaluator()
+        score = ev.evaluate(list(board), list(hand))
+        rank_class = ev.get_rank_class(score)  # 1 SF, 2 quads, 3 FH, 4 flush, 5 straight, 6 trips, 7 two pair, 8 pair, 9 high
 
-        # Combine hand and board (treys needs 7 cards max)
-        all_cards = list(hand) + board
+        # On a 5-card board, "playing the board" means we contribute nothing
+        if len(board) == 5 and ev.evaluate(list(board[:3]), list(board[3:])) == score:
+            return HandCategory.HIGH_CARD
 
-        # Treys evaluate needs (cards, board)
-        score = evaluator.evaluate(all_cards, [])
+        h = [Card.get_rank_int(c) for c in hand]
+        b = [Card.get_rank_int(c) for c in board]
+        pocket_pair = h[0] == h[1]
+        board_counts = {r: b.count(r) for r in set(b)}
+        board_sorted = sorted(set(b), reverse=True)
+        top = board_sorted[0]
 
-        # Get hand class from score
-        hand_class = evaluator.get_rank_class(score)
+        if rank_class == 1:
+            return HandCategory.STRAIGHT_FLUSH
+        if rank_class == 2:
+            return HandCategory.QUADS
+        if rank_class == 3:
+            return HandCategory.FULL_HOUSE
+        if rank_class == 4:
+            return HandCategory.FLUSH
+        if rank_class == 5:
+            return HandCategory.STRAIGHT
+        if rank_class == 6:
+            if pocket_pair and h[0] in board_counts:
+                return HandCategory.SET
+            if any(board_counts.get(r, 0) == 2 for r in h):
+                return HandCategory.TRIPS
+            return HandClassifier._pair_or_draw(h, b, hand, board, None)  # trips on board
+        if rank_class == 7:
+            paired = [r for r in set(h) if r in board_counts]
+            if not pocket_pair and len(paired) == 2:
+                return HandCategory.TWO_PAIR
+            # One of the pairs is on the board: we really have one pair
+            return HandClassifier._pair_or_draw(h, b, hand, board, paired)
+        if rank_class == 8:
+            return HandClassifier._pair_or_draw(h, b, hand, board,
+                                                [r for r in set(h) if r in board_counts])
+        return HandClassifier._pair_or_draw(h, b, hand, board, [])
 
-        # Map treys rank class to our categories
-        class_map = {
-            1: HandCategory.STRAIGHT_FLUSH,
-            2: HandCategory.QUADS,
-            3: HandCategory.FULL_HOUSE,
-            4: HandCategory.FLUSH,
-            5: HandCategory.STRAIGHT,
-            6: HandCategory.SET if HandClassifier._is_set(hand, board) else HandCategory.TRIPS,
-            7: HandCategory.TWO_PAIR,
-            8: HandCategory.TOP_PAIR,  # Will refine below
-            9: HandCategory.MEDIUM_PAIR,  # Will refine below
-            10: HandCategory.HIGH_CARD,
-        }
+    @staticmethod
+    def _pair_or_draw(h, b, hand, board, paired) -> HandCategory:
+        """Category for hands that are at most one pair of our own."""
+        board_sorted = sorted(set(b), reverse=True)
+        top = board_sorted[0]
+        second = board_sorted[1] if len(board_sorted) > 1 else -1
+        category = HandCategory.HIGH_CARD
+        if h[0] == h[1] and h[0] not in b:
+            if h[0] > top:
+                category = HandCategory.OVERPAIR
+            elif h[0] > second:
+                category = HandCategory.STRONG_PAIR
+            else:
+                category = HandCategory.WEAK_PAIR
+        elif paired:
+            r = max(paired)
+            kicker = h[0] if h[1] == r else h[1]
+            if r == top:
+                category = (HandCategory.TOP_PAIR if kicker >= HandClassifier._GOOD_KICKER
+                            else HandCategory.STRONG_PAIR)
+            elif r == second:
+                category = HandCategory.MEDIUM_PAIR
+            else:
+                category = HandCategory.WEAK_PAIR
 
-        category = class_map.get(hand_class, HandCategory.HIGH_CARD)
-
-        # Refine pair categories
-        if category in (HandCategory.TOP_PAIR, HandCategory.MEDIUM_PAIR):
-            category = HandClassifier._refine_pair_category(hand, board)
-
-        # Check for draws
-        if category == HandCategory.HIGH_CARD:
-            if HandClassifier._has_strong_draw(hand, board):
-                category = HandCategory.DRAW
-
+        if len(board) < 5:
+            draw = HandClassifier.draw_strength(hand, board)
+            if draw == 2 and category in (HandCategory.HIGH_CARD, HandCategory.WEAK_PAIR,
+                                          HandCategory.MEDIUM_PAIR):
+                return HandCategory.DRAW
+            if category == HandCategory.HIGH_CARD:
+                overcards = h[0] > top and h[1] > top
+                if draw == 1 or (overcards and len(board) == 3):
+                    return HandCategory.WEAK_DRAW
         return category
 
     @staticmethod
-    def _is_set(hand: list[int], board: list[int]) -> bool:
-        """Check if it's a set (pocket pair that hit)."""
-        if hand[0] != hand[1]:
-            return False
-        pair_rank = Card.get_rank_int(hand[0])
-        for card in board:
-            if Card.get_rank_int(card) == pair_rank:
-                return True
-        return False
+    def draw_strength(hand, board) -> int:
+        """2 = flush draw or open-ended straight draw, 1 = gutshot, 0 = none."""
+        cards = list(hand) + list(board)
+        # Flush draw: four of a suit, at least one of them ours
+        for suit in {Card.get_suit_int(c) for c in cards}:
+            n = sum(1 for c in cards if Card.get_suit_int(c) == suit)
+            mine = sum(1 for c in hand if Card.get_suit_int(c) == suit)
+            if n == 4 and mine >= 1:
+                return 2
+        # Straight draws: ranks that would complete a straight using a hole card
+        def ranks_of(cs):
+            rs = {Card.get_rank_int(c) for c in cs}
+            if 12 in rs:
+                rs.add(-1)  # ace plays low too
+            return rs
 
-    @staticmethod
-    def _refine_pair_category(hand: list[int], board: list[int]) -> HandCategory:
-        """Refine pair categories based on board and kickers."""
-        if not board:
-            return HandCategory.HIGH_CARD
+        def has_straight(rs):
+            return any(all((s + i) in rs for i in range(5)) for s in range(-1, 9))
 
-        # Get ranks on board
-        board_ranks = [Card.get_rank_int(c) for c in board]
-        max_board_rank = max(board_ranks) if board_ranks else 0
-
-        # Check if we have a pair
-        for card in hand:
-            rank = Card.get_rank_int(card)
-            if rank in board_ranks:
-                # We paired
-                if rank == max_board_rank:
-                    # Check kicker
-                    other_rank = Card.get_rank_int(hand[0] if hand[1] == card else hand[1])
-                    if other_rank in HandClassifier._TOP_PAIR_KICKERS:
-                        return HandCategory.TOP_PAIR
-                    return HandCategory.STRONG_PAIR
-                else:
-                    # Lower pair
-                    other_rank = Card.get_rank_int(hand[0] if hand[1] == card else hand[1])
-                    if other_rank >= 10:
-                        return HandCategory.MEDIUM_PAIR
-                    return HandCategory.WEAK_PAIR
-
-        # Check for overpair (pocket pair > board)
-        if hand[0] == hand[1]:
-            pair_rank = Card.get_rank_int(hand[0])
-            if pair_rank > max_board_rank:
-                if pair_rank >= 12:  # QQ+
-                    return HandCategory.OVERPAIR
-                elif pair_rank >= 10:  # TT, JJ
-                    return HandCategory.STRONG_PAIR
-                else:
-                    return HandCategory.MEDIUM_PAIR
-
-        return HandCategory.HIGH_CARD
-
-    @staticmethod
-    def _has_strong_draw(hand: list[int], board: list[int]) -> bool:
-        """Check if hand has strong draw (OESD, FD+)."""
-        if len(board) < 3:
-            return False
-
-        all_cards = list(hand) + board
-
-        suits = [Card.get_suit_int(c) for c in all_cards]
-        suits_count = {}
-        for suit in suits:
-            suits_count[suit] = suits_count.get(suit, 0) + 1
-
-        # Flush draw (4+ of same suit, at least 2 in hand)
-        for suit, count in suits_count.items():
-            if count >= 4:
-                hand_suits = [Card.get_suit_int(c) for c in hand]
-                if hand_suits.count(suit) >= 2:
-                    return True
-
-        # Open-ended straight draw
-        ranks = sorted([Card.get_rank_int(c) for c in all_cards])
-        unique_ranks = sorted(set(ranks))
-
-        # Check for 4 consecutive ranks
-        for i in range(len(unique_ranks) - 3):
-            if (unique_ranks[i + 3] - unique_ranks[i] == 3 and
-                unique_ranks[i + 1] - unique_ranks[i] == 1 and
-                unique_ranks[i + 2] - unique_ranks[i + 1] == 1):
-                return True
-
-        return False
+        all_ranks = ranks_of(cards)
+        board_ranks = ranks_of(board)
+        if has_straight(all_ranks):
+            return 0
+        outs = 0
+        for r in range(13):
+            add = {r} | ({-1} if r == 12 else set())
+            if has_straight(all_ranks | add) and not has_straight(board_ranks | add):
+                outs += 1
+        return 2 if outs >= 2 else (1 if outs == 1 else 0)
 
 
 class BoardAnalyzer:
@@ -234,7 +216,7 @@ class BoardAnalyzer:
 
         # Check for high/low cards
         avg_rank = sum(ranks) / len(ranks)
-        if avg_rank >= 10:  # T+
+        if avg_rank >= 8:  # T+ (treys ranks: 0 = deuce, 8 = ten)
             textures.append(BoardTexture.HIGH)
         else:
             textures.append(BoardTexture.LOW)
@@ -272,308 +254,108 @@ class BoardAnalyzer:
 
 
 class PostflopStrategy:
-    """Postflop GTO strategy with mixed frequencies."""
+    """Postflop strategy by hand category, position, street and bet size.
 
-    # Action frequencies by hand category and position
-    # Format: {position: {category: (bet_75%, bet_50%, check%, call%, raise%, fold%)}}
-    _IP_FREQUENCIES = {
-        HandCategory.OVERPAIR: (0.5, 0.2, 0.1, 0.0, 0.2, 0.0),
-        HandCategory.TOP_PAIR: (0.3, 0.3, 0.2, 0.0, 0.2, 0.0),
-        HandCategory.STRONG_PAIR: (0.2, 0.3, 0.3, 0.0, 0.1, 0.1),
-        HandCategory.MEDIUM_PAIR: (0.1, 0.2, 0.5, 0.1, 0.0, 0.1),
-        HandCategory.WEAK_PAIR: (0.0, 0.1, 0.6, 0.1, 0.0, 0.2),
-        HandCategory.SET: (0.4, 0.3, 0.1, 0.0, 0.2, 0.0),
-        HandCategory.TWO_PAIR: (0.5, 0.3, 0.1, 0.0, 0.1, 0.0),
-        HandCategory.STRAIGHT: (0.6, 0.2, 0.1, 0.0, 0.1, 0.0),
-        HandCategory.FLUSH: (0.6, 0.2, 0.1, 0.0, 0.1, 0.0),
-        HandCategory.FULL_HOUSE: (0.5, 0.3, 0.1, 0.0, 0.1, 0.0),
-        HandCategory.QUADS: (0.4, 0.4, 0.1, 0.0, 0.1, 0.0),
-        HandCategory.STRAIGHT_FLUSH: (0.3, 0.5, 0.1, 0.0, 0.1, 0.0),
-        HandCategory.DRAW: (0.2, 0.3, 0.3, 0.1, 0.1, 0.0),
-        HandCategory.HIGH_CARD: (0.0, 0.1, 0.8, 0.0, 0.0, 0.1),
-    }
+    Hand-built approximation of solver tendencies: value-bet strong hands,
+    bluff some air, continue against bets roughly in line with pot odds.
+    """
 
-    _OOP_FREQUENCIES = {
-        HandCategory.OVERPAIR: (0.4, 0.3, 0.2, 0.0, 0.1, 0.0),
-        HandCategory.TOP_PAIR: (0.2, 0.3, 0.3, 0.1, 0.1, 0.0),
-        HandCategory.STRONG_PAIR: (0.1, 0.2, 0.4, 0.1, 0.0, 0.1),
-        HandCategory.MEDIUM_PAIR: (0.0, 0.1, 0.5, 0.2, 0.0, 0.2),
-        HandCategory.WEAK_PAIR: (0.0, 0.0, 0.6, 0.1, 0.0, 0.3),
-        HandCategory.SET: (0.3, 0.4, 0.2, 0.0, 0.1, 0.0),
-        HandCategory.TWO_PAIR: (0.3, 0.4, 0.2, 0.0, 0.1, 0.0),
-        HandCategory.STRAIGHT: (0.4, 0.3, 0.2, 0.0, 0.1, 0.0),
-        HandCategory.FLUSH: (0.4, 0.3, 0.2, 0.0, 0.1, 0.0),
-        HandCategory.FULL_HOUSE: (0.3, 0.4, 0.2, 0.0, 0.1, 0.0),
-        HandCategory.QUADS: (0.3, 0.4, 0.2, 0.0, 0.1, 0.0),
-        HandCategory.STRAIGHT_FLUSH: (0.2, 0.5, 0.2, 0.0, 0.1, 0.0),
-        HandCategory.DRAW: (0.1, 0.2, 0.4, 0.2, 0.0, 0.1),
-        HandCategory.HIGH_CARD: (0.0, 0.0, 0.7, 0.1, 0.0, 0.2),
+    # First to act (no bet yet): (bet 75% pot, bet 33% pot); the rest checks
+    _OPEN = {
+        HandCategory.STRAIGHT_FLUSH: (0.35, 0.30),
+        HandCategory.QUADS: (0.35, 0.30),
+        HandCategory.FULL_HOUSE: (0.40, 0.30),
+        HandCategory.FLUSH: (0.50, 0.25),
+        HandCategory.STRAIGHT: (0.50, 0.25),
+        HandCategory.SET: (0.50, 0.25),
+        HandCategory.TRIPS: (0.40, 0.30),
+        HandCategory.TWO_PAIR: (0.45, 0.30),
+        HandCategory.OVERPAIR: (0.35, 0.35),
+        HandCategory.TOP_PAIR: (0.25, 0.40),
+        HandCategory.STRONG_PAIR: (0.08, 0.32),
+        HandCategory.MEDIUM_PAIR: (0.00, 0.20),
+        HandCategory.WEAK_PAIR: (0.00, 0.12),
+        HandCategory.DRAW: (0.30, 0.25),
+        HandCategory.WEAK_DRAW: (0.05, 0.25),
     }
+    # Pure air: bluff more often on the flop, bigger and more polarised on the river
+    _AIR_OPEN = {Street.FLOP: (0.05, 0.20), Street.TURN: (0.08, 0.07), Street.RIVER: (0.12, 0.0)}
 
-    # Barreling frequencies by street and board texture
-    _BARREL_FREQUENCIES = {
-        Street.FLOP: {
-            BoardTexture.DRY: 0.65,      # High c-bet on dry boards
-            BoardTexture.WET: 0.50,      # Lower c-bet on wet boards
-            BoardTexture.COORDINATED: 0.55,
-            BoardTexture.PAIRED: 0.60,
-        },
-        Street.TURN: {
-            BoardTexture.DRY: 0.45,      # Double barrel less frequent
-            BoardTexture.WET: 0.35,
-            BoardTexture.COORDINATED: 0.40,
-            BoardTexture.PAIRED: 0.50,
-        },
-        Street.RIVER: {
-            BoardTexture.DRY: 0.35,      # Triple barrel most selective
-            BoardTexture.WET: 0.25,
-            BoardTexture.COORDINATED: 0.30,
-            BoardTexture.PAIRED: 0.40,
-        },
+    # Facing a ~half-pot bet: (raise, call); the rest folds
+    _DEFEND = {
+        HandCategory.STRAIGHT_FLUSH: (0.50, 0.50),
+        HandCategory.QUADS: (0.50, 0.50),
+        HandCategory.FULL_HOUSE: (0.50, 0.50),
+        HandCategory.FLUSH: (0.40, 0.60),
+        HandCategory.STRAIGHT: (0.40, 0.60),
+        HandCategory.SET: (0.45, 0.55),
+        HandCategory.TRIPS: (0.25, 0.75),
+        HandCategory.TWO_PAIR: (0.30, 0.68),
+        HandCategory.OVERPAIR: (0.12, 0.84),
+        HandCategory.TOP_PAIR: (0.08, 0.86),
+        HandCategory.STRONG_PAIR: (0.03, 0.72),
+        HandCategory.MEDIUM_PAIR: (0.00, 0.55),
+        HandCategory.WEAK_PAIR: (0.00, 0.35),
+        HandCategory.DRAW: (0.20, 0.65),
+        HandCategory.WEAK_DRAW: (0.04, 0.36),
+        HandCategory.HIGH_CARD: (0.04, 0.04),
     }
+    _VALUE = {HandCategory.STRAIGHT_FLUSH, HandCategory.QUADS, HandCategory.FULL_HOUSE,
+              HandCategory.FLUSH, HandCategory.STRAIGHT, HandCategory.SET,
+              HandCategory.TRIPS, HandCategory.TWO_PAIR}
 
     @staticmethod
-    def get_action_frequencies(
-        hand: list[int],
-        board: list[int],
-        is_ip: bool,
-        street: Street = Street.FLOP,
-        facing_bet: bool = False,
-        pot: int = 0,
-        to_call: int = 0,
-        hero_stack: int = 0,
-    ) -> Dict[str, float]:
-        """Get action frequencies for a postflop situation.
-
-        Args:
-            hand: Hero's hole cards (treys ints)
-            board: Community cards
-            is_ip: In position (True) or out of position (False)
-            street: Current street
-            facing_bet: Whether facing a bet
-            pot: Current pot size
-            to_call: Amount to call
-            hero_stack: Hero's remaining stack
-
-        Returns:
-            Dict mapping action names to probabilities (sum = 1.0)
-        """
-        # Classify hand
+    def get_action_frequencies(hand, board, is_ip, street=Street.FLOP, facing_bet=False,
+                               pot=0, to_call=0, hero_stack=0) -> Dict[str, float]:
         category = HandClassifier.classify(hand, board)
-
-        # Get board texture
-        textures = BoardAnalyzer.get_texture(board)
-
-        # Get pot odds
-        pot_odds = BoardAnalyzer.get_pot_odds(pot, to_call) if facing_bet else 0.0
-
-        # Get SPR
-        spr = BoardAnalyzer.get_spr(hero_stack, pot)
-
-        # Get base frequencies
         if facing_bet:
-            # Defense mode
-            return PostflopStrategy._get_defense_frequencies(
-                category, pot_odds, spr, is_ip, textures
-            )
+            return PostflopStrategy._defend(category, street, pot, to_call)
+        return PostflopStrategy._open(category, street, is_ip, pot, hero_stack)
+
+    @staticmethod
+    def _open(category, street, is_ip, pot, hero_stack) -> Dict[str, float]:
+        if category == HandCategory.HIGH_CARD:
+            big, small = PostflopStrategy._AIR_OPEN[street]
         else:
-            # Aggression mode
-            return PostflopStrategy._get_aggression_frequencies(
-                category, street, textures, is_ip, spr
-            )
+            big, small = PostflopStrategy._OPEN.get(category, (0.0, 0.0))
+        if not is_ip:
+            # Out of position checks more; monsters still bet (or check-raise)
+            mult = 0.85 if category in PostflopStrategy._VALUE else 0.7
+            big, small = big * mult, small * mult
+        if pot and hero_stack / max(pot, 1) < 2 and category in PostflopStrategy._VALUE:
+            big, small = big + small, 0.0  # low stack-to-pot: bet big with value
+        return {"bet_75": big, "bet_33": small, "check": max(0.0, 1.0 - big - small)}
 
     @staticmethod
-    def _get_defense_frequencies(
-        category: HandCategory,
-        pot_odds: float,
-        spr: float,
-        is_ip: bool,
-        textures: list[BoardTexture],
-    ) -> Dict[str, float]:
-        """Get frequencies when facing a bet."""
-        # Calculate equity threshold
-        equity_threshold = pot_odds + 0.05  # Slightly profitable to call
-
-        # Get base response based on hand strength
-        if category in (HandCategory.SET, HandCategory.STRAIGHT, HandCategory.FLUSH,
-                       HandCategory.FULL_HOUSE, HandCategory.QUADS, HandCategory.STRAIGHT_FLUSH):
-            # Very strong hands
-            return {"raise": 0.7, "call": 0.3, "fold": 0.0}
-
-        elif category in (HandCategory.OVERPAIR, HandCategory.TOP_PAIR, HandCategory.TWO_PAIR):
-            # Strong hands
-            if is_ip:
-                return {"raise": 0.3, "call": 0.6, "fold": 0.1}
-            else:
-                return {"raise": 0.2, "call": 0.5, "fold": 0.3}
-
-        elif category in (HandCategory.STRONG_PAIR, HandCategory.MEDIUM_PAIR, HandCategory.DRAW):
-            # Medium strength or draws
-            if BoardTexture.MONOTONE in textures or BoardTexture.COORDINATED in textures:
-                # More volatile board - tighter
-                return {"raise": 0.1, "call": 0.4, "fold": 0.5}
-            else:
-                return {"raise": 0.15, "call": 0.5, "fold": 0.35}
-
-        else:  # WEAK_PAIR, HIGH_CARD
-            # Weak hands
-            if BoardTexture.DRY in textures:
-                # Dry board - more fold equity
-                return {"raise": 0.2, "call": 0.2, "fold": 0.6}
-            else:
-                # Wet board - mostly fold
-                return {"raise": 0.1, "call": 0.15, "fold": 0.75}
+    def _defend(category, street, pot, to_call) -> Dict[str, float]:
+        if street == Street.RIVER and category in (HandCategory.DRAW, HandCategory.WEAK_DRAW):
+            category = HandCategory.HIGH_CARD
+        raise_f, call_f = PostflopStrategy._DEFEND.get(category, (0.0, 0.0))
+        pot_before = max(pot - to_call, 1)
+        size = to_call / pot_before  # bet as a fraction of the pot before it
+        if category not in PostflopStrategy._VALUE:
+            # Continue less against bigger bets, more against small ones
+            factor = min(1.4, max(0.35, 0.75 / (size + 0.25)))
+            call_f = min(1.0 - raise_f, call_f * factor)
+            if category in (HandCategory.DRAW, HandCategory.WEAK_DRAW) and street == Street.TURN:
+                call_f *= 0.7  # one card to come: draws need better odds
+        return {"raise": raise_f, "call": call_f, "fold": max(0.0, 1.0 - raise_f - call_f)}
 
     @staticmethod
-    def _get_aggression_frequencies(
-        category: HandCategory,
-        street: Street,
-        textures: list[BoardTexture],
-        is_ip: bool,
-        spr: float,
-    ) -> Dict[str, float]:
-        """Get frequencies when opening (not facing a bet)."""
-        # Adjust frequencies based on barreling
-        base_freqs = PostflopStrategy._IP_FREQUENCIES if is_ip else PostflopStrategy._OOP_FREQUENCIES
+    def get_equity_adjusted_frequencies(hand, board, is_ip, pot=0, to_call=0, hero_stack=0,
+                                        num_simulations=500) -> Dict[str, float]:
+        """Kept for API compatibility; uses the category strategy."""
+        return postflop_decision(hand, board, is_ip, to_call > 0, pot, to_call, hero_stack)
 
-        freqs = base_freqs.get(category, (0.0, 0.0, 1.0, 0.0, 0.0, 0.0))
-        bet_75, bet_50, check, call, raise_, fold = freqs
 
-        # Adjust for barreling (multi-street aggression)
-        barrel_freq = PostflopStrategy._get_barrel_frequency(street, textures)
-        if street != Street.FLOP and category not in (HandCategory.SET, HandCategory.FLUSH,
-                                                       HandCategory.STRAIGHT, HandCategory.FULL_HOUSE):
-            # Reduce betting on later streets unless very strong
-            bet_75 *= barrel_freq
-            bet_50 *= barrel_freq
-            check += (1 - barrel_freq) * 0.5
-
-        # Adjust for SPR
-        if spr < 3:  # Low SPR - commit more
-            bet_75 += 0.1
-            check -= 0.1
-        elif spr > 10:  # High SPR - more cautious
-            bet_75 -= 0.1
-            check += 0.1
-
-        # Normalize
-        total = bet_75 + bet_50 + check + call + raise_ + fold
-        if total > 0:
-            bet_75 /= total
-            bet_50 /= total
-            check /= total
-            call /= total
-            raise_ /= total
-            fold /= total
-
-        return {
-            "bet_75": max(0.0, min(1.0, bet_75)),
-            "bet_50": max(0.0, min(1.0, bet_50)),
-            "check": max(0.0, min(1.0, check)),
-            "call": max(0.0, min(1.0, call)),
-            "raise": max(0.0, min(1.0, raise_)),
-            "fold": max(0.0, min(1.0, fold)),
-        }
-
-    @staticmethod
-    def _get_barrel_frequency(street: Street, textures: list[BoardTexture]) -> float:
-        """Get barreling frequency for a street and texture."""
-        street_freqs = PostflopStrategy._BARREL_FREQUENCIES.get(street, {})
-
-        # Find matching texture
-        for texture in textures:
-            if texture in street_freqs:
-                return street_freqs[texture]
-
-        # Default
-        return 0.5
-
-    @staticmethod
-    def get_equity_adjusted_frequencies(
-        hand: list[int],
-        board: list[int],
-        is_ip: bool,
-        pot: int = 0,
-        to_call: int = 0,
-        hero_stack: int = 0,
-        num_simulations: int = 500,
-    ) -> Dict[str, float]:
-        """Get frequencies adjusted by actual equity calculation.
-
-        This uses Monte Carlo equity calculation for more accurate decisions,
-        but is slower than the categorical approach.
-        """
-        # Get base frequencies
-        street = Street.FLOP
-        if len(board) == 4:
-            street = Street.TURN
-        elif len(board) == 5:
-            street = Street.RIVER
-
-        facing_bet = to_call > 0
-        base_freqs = PostflopStrategy.get_action_frequencies(
-            hand, board, is_ip, street, facing_bet, pot, to_call, hero_stack
-        )
-
-        # Calculate equity
-        equity = equity_montecarlo(
-            hole_cards=hand,
-            community_cards=board,
-            num_simulations=num_simulations,
-        )
-
-        # Adjust based on equity
-        if facing_bet:
-            # Defense mode: compare equity to pot odds
-            pot_odds = BoardAnalyzer.get_pot_odds(pot, to_call)
-            if equity < pot_odds - 0.1:  # Significantly -EV
-                base_freqs["fold"] = min(1.0, base_freqs.get("fold", 0) + 0.3)
-                base_freqs["call"] = max(0.0, base_freqs.get("call", 0) - 0.2)
-                base_freqs["raise"] = max(0.0, base_freqs.get("raise", 0) - 0.1)
-            elif equity > pot_odds + 0.1:  # Significantly +EV
-                base_freqs["call"] = min(1.0, base_freqs.get("call", 0) + 0.2)
-                base_freqs["fold"] = max(0.0, base_freqs.get("fold", 0) - 0.2)
-
-        # Normalize
-        total = sum(base_freqs.values())
-        if total > 0:
-            for key in base_freqs:
-                base_freqs[key] /= total
-
-        return base_freqs
+def _street_of(board) -> Street:
+    return {3: Street.FLOP, 4: Street.TURN}.get(len(board), Street.RIVER)
 
 
 # Convenience function for direct use
-def postflop_decision(
-    hand: list[int],
-    board: list[int],
-    is_ip: bool,
-    facing_bet: bool = False,
-    pot: int = 0,
-    to_call: int = 0,
-    hero_stack: int = 0,
-    use_equity: bool = False,
-) -> Dict[str, float]:
-    """Get postflop action frequencies.
-
-    Args:
-        hand: Hero's hole cards (treys ints)
-        board: Community cards
-        is_ip: In position
-        facing_bet: Whether facing a bet
-        pot: Pot size
-        to_call: Amount to call
-        hero_stack: Hero's stack
-        use_equity: If True, use Monte Carlo equity for adjustment
-
-    Returns:
-        Dict of action name -> probability
-    """
-    if use_equity and board:
-        return PostflopStrategy.get_equity_adjusted_frequencies(
-            hand, board, is_ip, pot, to_call, hero_stack
-        )
-    else:
-        return PostflopStrategy.get_action_frequencies(
-            hand, board, is_ip, Street.FLOP, facing_bet, pot, to_call, hero_stack
-        )
+def postflop_decision(hand: list[int], board: list[int], is_ip: bool, facing_bet: bool = False,
+                      pot: int = 0, to_call: int = 0, hero_stack: int = 0,
+                      use_equity: bool = False) -> Dict[str, float]:
+    """Get postflop action frequencies (bet_75/bet_33/check, or raise/call/fold)."""
+    return PostflopStrategy.get_action_frequencies(
+        hand, board, is_ip, _street_of(board), facing_bet, pot, to_call, hero_stack)

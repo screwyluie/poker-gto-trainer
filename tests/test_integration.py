@@ -210,6 +210,12 @@ class TestGameFlowIntegration:
 class TestUIComponents:
     """Test UI components work correctly."""
 
+    @pytest.fixture(autouse=True, scope="class")
+    def _qapp(self):
+        # Qt widgets can't be created before a QApplication exists (Qt aborts)
+        from PyQt6.QtWidgets import QApplication
+        yield QApplication.instance() or QApplication([])
+
     def test_card_widget_imports(self):
         """Test card widget can be imported."""
         from ui.qt.components.card_widget import CardWidget

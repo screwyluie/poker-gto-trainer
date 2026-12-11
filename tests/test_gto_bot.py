@@ -331,25 +331,57 @@ class TestBasicPreflopRules:
                 assert abs(sum(r.values()) - 1.0) < 0.05, f"{hand} facing={facing}"
 
 
+class TestThreeBetSizing:
+    def test_out_of_position_3bet_is_bigger(self):
+        avail = [fold(), call(15), raise_to(40), raise_to(90), all_in(990)]
+        oop = format_action("threebet_oop", 40, 25, 15, 990, 10, 10, avail)
+        ip = format_action("raise", 40, 25, 15, 1000, 0, 10, avail)
+        assert oop.amount == 100   # 4x a 2.5bb open
+        assert ip.amount == 75     # 3x in position
+
+
 class TestBasicPostflopRules:
+    @staticmethod
+    def _cards(text):
+        from treys import Card
+        return [Card.new(c) for c in text.split()]
+
+    def _rules(self, hand, board, **kw):
+        h = self._cards(hand)
+        return basic_postflop_rules((h[0], h[1]), self._cards(board), **kw)
+
     def test_overpair(self):
-        r = basic_postflop_rules("AA", is_ip=True)
-        assert "bet_75" in r
+        # AA on a king-high board is an overpair: it bets or checks, never folds
+        r = self._rules("As Ad", "Kh 7c 2d", is_ip=True, pot=100)
+        assert r["bet_75"] + r["bet_33"] > 0.5
         assert r["check"] > 0
 
+    def test_overpair_facing_bet_rarely_folds(self):
+        r = self._rules("As Ad", "Kh 7c 2d", is_ip=False, pot=150, to_call=50)
+        assert r["fold"] < 0.1
+
+    def test_set_never_folds(self):
+        r = self._rules("7s 7d", "Kh 7c 2d", is_ip=False, pot=150, to_call=50)
+        assert r["fold"] == 0
+
     def test_weak_ip(self):
-        r = basic_postflop_rules("72o", is_ip=True)
+        r = self._rules("4c 3d", "Kh 9c 8d", is_ip=True, pot=100)
         assert r["check"] > 0.5
 
     def test_weak_oop(self):
-        r = basic_postflop_rules("72o", is_ip=False)
-        assert r["fold"] > 0
+        r = self._rules("4c 3d", "Kh 9c 8d", is_ip=False, pot=150, to_call=50)
+        assert r["fold"] > 0.5
+
+    def test_no_call_or_fold_when_not_facing_bet(self):
+        r = self._rules("9h 9c", "Kh 7c 2d", is_ip=False, pot=100, to_call=0)
+        assert "call" not in r and "fold" not in r
 
     def test_sums_to_one(self):
-        for hand in ["AA", "KK", "JJ", "99", "72o"]:
+        for hand in ["As Ad", "Ks Kd", "Jh Jc", "9s 9h", "7c 2d"]:
             for ip in [True, False]:
-                r = basic_postflop_rules(hand, is_ip=ip)
-                assert abs(sum(r.values()) - 1.0) < 0.05, f"{hand} ip={ip}"
+                for to_call in (0, 50):
+                    r = self._rules(hand, "Qh 8c 3d", is_ip=ip, pot=150, to_call=to_call)
+                    assert abs(sum(r.values()) - 1.0) < 0.05, f"{hand} ip={ip}"
 
 
 # --- Decision Engine ---
@@ -401,7 +433,7 @@ class TestDecisionEngine:
             "all_actions": {"check": 0.4, "bet_75": 0.6},
             "raise_size": 27,
         })
-        engine = DecisionEngine(loader, deterministic=True)
+        engine = DecisionEngine(loader, deterministic=True, use_postflop_lookup=True)
         player = _make_player()
         state = _make_state(round_name="flop", community=community, pot=55,
                             current_bet=0, players=[player])
@@ -452,7 +484,7 @@ class TestDecisionEngine:
             {"pot_type": "srp", "stack_depth": "100bb", "street": "flop",
              "board_texture": "dry"},
         ]
-        engine = DecisionEngine(loader, deterministic=True)
+        engine = DecisionEngine(loader, deterministic=True, use_postflop_lookup=True)
         player = _make_player()
         community = [Card.new("As"), Card.new("Kd"), Card.new("7s")]
         state = _make_state(round_name="flop", community=community, pot=55,
