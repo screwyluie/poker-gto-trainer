@@ -184,13 +184,16 @@ class ActionButtons(QWidget):
         Opening bet: pct x pot. Facing a bet: call first, then raise by
         pct x (pot after calling) - the standard way pot-sized raises work.
         """
+        return max(self._min_raise, min(self._raw_preset_amount(pct), self._max_raise))
+
+    def _raw_preset_amount(self, pct: float) -> int:
+        """Preset raise-to total before clamping to the hero's stack."""
         to_call = max(self._current_bet - self._hero_bet, 0)
         if to_call == 0:
             amount = self._pot * pct
         else:
             amount = self._current_bet + pct * (self._pot + to_call)
-        amount = int(round(amount))
-        return max(self._min_raise, min(amount, self._max_raise))
+        return int(round(amount))
 
     def action_fold(self):
         if self._btn_fold.isEnabled():
@@ -265,9 +268,13 @@ class ActionButtons(QWidget):
         """Update preset button labels with actual amounts."""
         for btn, (label, pct) in zip(self._preset_buttons, BET_PRESETS):
             if pot > 0 and self._max_raise > 0:
-                amount = self._preset_amount(pct)
-                btn.setText(f"{label}\n${amount}")
-                btn.setEnabled(True)
+                if self._raw_preset_amount(pct) >= self._max_raise:
+                    # More than the hero has: that's just the All-In button
+                    btn.setText(f"{label}\nAll-in")
+                    btn.setEnabled(False)
+                else:
+                    btn.setText(f"{label}\n${self._preset_amount(pct)}")
+                    btn.setEnabled(True)
             else:
                 btn.setEnabled(False)
 
