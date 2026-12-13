@@ -82,7 +82,10 @@ function layout() {
   Object.assign(felt.style, { left: fx + "px", top: fy + "px", width: fw + "px", height: fh + "px" });
   document.documentElement.style.setProperty("--card-w", cardW.toFixed(1) + "px");
   document.documentElement.style.setProperty("--seat-font", Math.max(11, Math.min(14, cardW * 0.27)).toFixed(1) + "px");
-  S.geo = { W, H, cx: W / 2, cy: H / 2, rx: fw / 2, ry: fh / 2, cardW, landscape };
+  // Portrait: board cards a bit smaller and seats pushed out, so the middle fits between them
+  document.documentElement.style.setProperty("--board-card-w", (landscape ? cardW : cardW * 0.8).toFixed(1) + "px");
+  const seatOut = landscape ? 1.0 : 1.07;
+  S.geo = { W, H, cx: W / 2, cy: H / 2, rx: fw / 2, ry: fh / 2, cardW, landscape, seatOut };
   render();
 }
 
@@ -92,21 +95,58 @@ function seatPoint(seat) {
   const k = (seat - me + n) % n;                     // 0 = you, at the bottom
   const a = Math.PI / 2 + (k * 2 * Math.PI) / n;     // clockwise from the bottom
   const g = S.geo;
-  return { x: g.cx + g.rx * 1.0 * Math.cos(a), y: g.cy + g.ry * 1.0 * Math.sin(a) };
+  const o = g.seatOut || 1;
+  const x = g.cx + g.rx * o * Math.cos(a), y = g.cy + g.ry * 1.0 * Math.sin(a);
+  // keep the seat on screen
+  const m = g.cardW * 1.15;
+  return { x: Math.max(m, Math.min(g.W - m, x)), y };
+}
+
+function boxOf(el, pad = 0) {
+  // An element's layout box in table coordinates (ignores animations/transforms).
+  // Seats and the middle block are centred on their left/top point.
+  if (!el || !el.offsetWidth) return null;
+  let x, y;
+  if (el.id === "center") { x = S.geo.cx; y = S.geo.cy; }
+  else { x = parseFloat(el.style.left); y = parseFloat(el.style.top); }
+  const w = el.offsetWidth / 2, h = el.offsetHeight / 2;
+  return { l: x - w - pad, r: x + w + pad, t: y - h - pad, b: y + h + pad };
 }
 
 function betPoint(el, pt, chip) {
-  // From the seat toward the middle, far enough that the whole chip (it's centred on
-  // this point) clears the seat box, cards included
+  // Put the chip next to its seat, toward the middle, where it overlaps nothing:
+  // not its own seat or cards, not another seat, and not the middle block.
   const g = S.geo;
-  const dx = g.cx - pt.x, dy = g.cy - pt.y, d = Math.hypot(dx, dy) || 1;
-  const ux = dx / d, uy = dy / d;
-  const hw = el.offsetWidth / 2, hh = el.offsetHeight / 2;
-  const exit = Math.min(Math.abs(ux) > 1e-3 ? hw / Math.abs(ux) : 1e9, Math.abs(uy) > 1e-3 ? hh / Math.abs(uy) : 1e9);
   const cw = (chip && chip.offsetWidth) || g.cardW * 1.3, ch = (chip && chip.offsetHeight) || 18;
-  const pad = Math.abs(ux) * cw / 2 + Math.abs(uy) * ch / 2 + 14;
-  const t = Math.min(exit + pad, d * 0.8);
-  return { x: pt.x + ux * t, y: pt.y + uy * t };
+  const own = boxOf(el, 4);
+  const others = Object.values(S.seatEls).filter((e) => e !== el).map((e) => boxOf(e, 3)).filter(Boolean);
+  const mid = boxOf($("center"), 6);
+  const blocked = [mid, ...others].filter(Boolean);
+  const overlap = (x, y) => {
+    const c = { l: x - cw / 2, r: x + cw / 2, t: y - ch / 2, b: y + ch / 2 };
+    const area = (o) => Math.max(0, Math.min(c.r, o.r) - Math.max(c.l, o.l)) * Math.max(0, Math.min(c.b, o.b) - Math.max(c.t, o.t));
+    let a = (own ? area(own) * 4 : 0) + blocked.reduce((sum, o) => sum + area(o), 0);
+    if (c.l < 0 || c.t < 0 || c.r > g.W || c.b > g.H) a += 1e6;
+    return a;
+  };
+  const clear = (x, y) => overlap(x, y) === 0;
+  let best = null, bestA = Infinity;
+  const consider = (x, y) => { const a = overlap(x, y); if (a < bestA) { bestA = a; best = { x, y }; } };
+  const dx = g.cx - pt.x, dy = g.cy - pt.y, d = Math.hypot(dx, dy) || 1;
+  const dirs = [[dx / d, dy / d], [Math.sign(dx) || 1, 0], [0, Math.sign(dy) || 1]];
+  let fallback = null;
+  for (const [ux, uy] of dirs) {
+    // the nearest distance along this direction that clears the seat itself
+    let t0 = 0;
+    while (t0 < d && own && (() => { const x = pt.x + ux * t0, y = pt.y + uy * t0;
+      return x - cw / 2 < own.r && x + cw / 2 > own.l && y - ch / 2 < own.b && y + ch / 2 > own.t; })()) t0 += 2;
+    if (!fallback) fallback = { x: pt.x + ux * t0, y: pt.y + uy * t0 };
+    for (let t = t0 + 8; t >= t0; t -= 2) {           // a little past the seat, else right at its edge
+      if (clear(pt.x + ux * t, pt.y + uy * t)) return { x: pt.x + ux * t, y: pt.y + uy * t };
+      consider(pt.x + ux * t, pt.y + uy * t);
+    }
+  }
+  return best || fallback || { x: pt.x, y: pt.y };     // nowhere fully clear: least overlap
 }
 
 function toward(p, f) {
@@ -188,8 +228,8 @@ function render() {
     return;
   }
   if (!S.geo) return;
-  renderSeats();
   renderCenter();
+  renderSeats();
   renderOdds();
   renderGameOver();
   $("b-cam").classList.toggle("on", !!v.you.hole_cam);
@@ -245,6 +285,7 @@ function renderSeats() {
   const n = v.players.length;
   for (const k of Object.keys(S.seatEls)) if (+k >= n) { S.seatEls[k].remove(); delete S.seatEls[k]; }
   const bets = new Set();
+  const pending = [];
   for (const p of v.players) {
     let el = S.seatEls[p.seat];
     if (!el) {
@@ -277,22 +318,24 @@ function renderSeats() {
       : v.to_act === p.seat && p.is_bot ? '<span class="thinking">thinking…</span>'
       : (p.in_hand || p.folded ? esc(fmtAction(p.last_action)) : "");
     renderSeatCards(el, p);
-    if (p.bet > 0 && v.phase !== "runout") {
-      bets.add(p.seat);
-      let b = table.querySelector(`.bet[data-seat="${p.seat}"]:not([data-flying])`);
-      const fresh = !b;
-      if (fresh) {
-        b = document.createElement("div");
-        b.className = "bet";
-        b.dataset.seat = p.seat;
-        b.style.left = pt.x + "px"; b.style.top = pt.y + "px";
-        table.appendChild(b);
-      }
-      b.textContent = "$" + p.bet;
-      const bp = betPoint(el, pt, b);           // measured after the amount is set
-      if (fresh) requestAnimationFrame(() => { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; });
-      else { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; }
+    if (p.bet > 0 && v.phase !== "runout") pending.push({ p, el, pt });
+  }
+  // chips go down once every seat is in place, so they can avoid all of them
+  for (const { p, el, pt } of pending) {
+    bets.add(p.seat);
+    let b = table.querySelector(`.bet[data-seat="${p.seat}"]:not([data-flying])`);
+    const fresh = !b;
+    if (fresh) {
+      b = document.createElement("div");
+      b.className = "bet";
+      b.dataset.seat = p.seat;
+      b.style.left = pt.x + "px"; b.style.top = pt.y + "px";
+      table.appendChild(b);
     }
+    b.textContent = "$" + p.bet;
+    const bp = betPoint(el, pt, b);           // measured after the amount is set
+    if (fresh) requestAnimationFrame(() => { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; });
+    else { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; }
   }
   table.querySelectorAll(".bet:not([data-flying])").forEach((b) => { if (!bets.has(+b.dataset.seat)) b.remove(); });
 }

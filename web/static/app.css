@@ -78,9 +78,10 @@ button:disabled { cursor: default; opacity: .45; }
 #streets { display: flex; gap: 2px; font-size: 10px; }
 #streets span { padding: 2px 5px; border-radius: 4px; background: rgba(0,0,0,.3); color: rgba(255,255,255,.5); }
 #streets span.done { background: #10b981; color: #fff; }
-#board { display: flex; gap: calc(var(--card-w) * .1); min-height: var(--card-h); }
-#result { font-size: var(--seat-font); background: rgba(0,0,0,.55); padding: 4px 10px; border-radius: 8px;
-  text-align: center; max-width: 90vw; }
+#board { display: flex; gap: calc(var(--board-card-w, var(--card-w)) * .08);
+  --card-w: var(--board-card-w, 48px); --card-h: calc(var(--card-w) * 1.4); min-height: var(--card-h); }
+#result { font-size: calc(var(--seat-font) - 1px); background: rgba(0,0,0,.55); padding: 3px 8px; border-radius: 8px;
+  text-align: center; max-width: calc(var(--board-card-w, 48px) * 5.4); }
 #result:empty { display: none; }
 
 /* ---- cards ---- */
