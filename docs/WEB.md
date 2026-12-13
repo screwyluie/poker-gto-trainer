@@ -22,7 +22,7 @@ Never set it on the real server.
   is what one person may see, and timers pace bots, dealing and all-in runouts.
 - `web/core/hints.py`: preflop chart and TexasSolver postflop hints.
 - `web/server.py`: FastAPI app, proxy login, session cookie, WebSocket, saving.
-- `web/static/`: the browser UI.
+- `web/static/`: the browser UI (`index.html`, `app.css`, `app.js`, plain JS with no build step). `debug.html` is the plain text test page.
 
 Phase 1 gives each person their own table (`solo:<user>`). Multiplayer adds
 shared tables to the same `Hub.tables` map. `PokerTable` already supports

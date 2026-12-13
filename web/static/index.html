@@ -2,77 +2,114 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Poker GTO Trainer - server test page</title>
-<style>
-  body { font: 14px system-ui, sans-serif; background: #111827; color: #e5e7eb; margin: 16px; }
-  button { margin: 2px; padding: 8px 12px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; }
-  button:disabled { background: #374151; color: #9ca3af; }
-  #table { white-space: pre; font: 13px ui-monospace, monospace; background: #0b1220; padding: 10px;
-           border-radius: 8px; overflow-x: auto; }
-  .note { color: #9ca3af; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1320">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Poker GTO Trainer</title>
+<link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<h2>Poker GTO Trainer — server test page</h2>
-<p class="note">Step 1 check: this plain page talks to the new server. The real table arrives in step 2.</p>
-<div>
-  <button onclick="send({t:'new_game', players:6, stack_bb:100, rebuy:false})">New game</button>
-  <button onclick="send({t:'next_hand'})">Next hand</button>
-  <button onclick="send({t:'run_out'})">Run it out</button>
-  <label><input type="checkbox" onchange="send({t:'hole_cam', on:this.checked})"> Hole cam</label>
+<div id="app">
+  <header id="topbar">
+    <span id="conn" title="Connection"></span>
+    <span class="title">♠ GTO Trainer</span>
+    <span class="status" id="status">Connecting…</span>
+    <button class="tb-btn" id="b-cam" title="Hole cam: every player's real odds (O)">👁 Cam</button>
+    <button class="tb-btn" id="b-hints" title="Show/hide GTO hints (H)">H</button>
+    <button class="tb-btn" id="b-menu" title="Menu">☰</button>
+  </header>
+
+  <div id="middle">
+    <div id="tablewrap">
+      <div id="table">
+        <div id="felt"></div>
+        <div id="center">
+          <div id="streets"><span>P</span><span>F</span><span>T</span><span>R</span><span>S</span></div>
+          <div id="pot">Pot: $0</div>
+          <div id="board"></div>
+          <div id="result"></div>
+        </div>
+        <div id="dealer" class="dealer" style="display:none">D</div>
+      </div>
+    </div>
+    <aside id="hintpanel">
+      <h3><span>GTO Advisor</span><button class="tb-btn" id="b-hints-close">✕</button></h3>
+      <div id="hint"><div class="nodata">Waiting for your turn…</div></div>
+    </aside>
+  </div>
+
+  <footer id="controls" class="idle">
+    <div id="sizing">
+      <input type="range" id="slider" min="0" max="100" step="1" value="0" aria-label="Bet size">
+      <input type="number" id="amount" inputmode="numeric" min="0" aria-label="Amount">
+    </div>
+    <div id="presets"></div>
+    <div id="actions">
+      <button id="b-fold">Fold</button>
+      <button id="b-call">Check</button>
+      <button id="b-raise">Raise</button>
+      <button id="b-allin">All-In</button>
+    </div>
+  </footer>
 </div>
-<div id="acts"></div>
-<div id="table">connecting…</div>
-<footer id="sources" class="note" style="margin-top:16px"></footer>
-<script>
-let ws, view = null, turn = null, odds = null;
-function connect() {
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/ws${location.search}`);
-  ws.onmessage = (m) => {
-    const msg = JSON.parse(m.data);
-    if (msg.t === "update") { view = msg.view; if (view.to_act !== view.you.seat) turn = null; }
-    if (msg.t === "turn") turn = msg;
-    if (msg.t === "odds") odds = msg;
-    if (msg.t === "error") alert(msg.message);
-    draw();
-  };
-  ws.onclose = () => setTimeout(connect, 1500);
-}
-function send(o) { ws && ws.readyState === 1 && ws.send(JSON.stringify(o)); }
-function draw() {
-  const a = document.getElementById("acts"); a.innerHTML = "";
-  if (turn) {
-    const L = turn.legal;
-    const b = (label, msg) => { const x = document.createElement("button"); x.textContent = label;
-      x.onclick = () => send(msg); a.appendChild(x); };
-    if (L.fold) b("Fold", {t: "act", type: "fold"});
-    if (L.check) b("Check", {t: "act", type: "check"});
-    if (L.call != null) b("Call $" + L.call, {t: "act", type: "call"});
-    if (L.raise) b((L.raise.kind === "bet" ? "Bet $" : "Raise to $") + L.raise.min, {t: "act", type: L.raise.kind, amount: L.raise.min});
-    if (L.all_in != null) b("All-in $" + L.all_in, {t: "act", type: "all_in"});
-  }
-  if (!view || !view.started) { document.getElementById("table").textContent = "No game yet - press New game."; return; }
-  const lines = [`Hand #${view.hand}  ${view.round}  pot $${view.pot}  board: ${view.board.join(" ") || "-"}   [${view.phase}]`, ""];
-  for (const p of view.players) {
-    const o = odds && odds.known && odds.known[p.seat], c = odds && odds.cam && odds.cam[p.seat];
-    lines.push(`${view.to_act === p.seat ? "▶" : " "} ${(p.position || "").padEnd(6)} ${p.name.padEnd(8)} $${String(p.stack).padEnd(6)}` +
-      ` bet ${String(p.bet).padEnd(5)} ${(p.cards || (p.has_cards && p.in_hand ? ["??", "??"] : [])).join(" ").padEnd(6)}` +
-      `${p.out ? " OUT" : p.folded ? " folded" : p.all_in ? " ALL-IN" : ""}` +
-      `${o ? "  win " + Math.round(o[0] * 100) + "%" : ""}${c ? "  👁 " + Math.round(c[0] * 100) + "%" : ""}`);
-  }
-  if (turn && turn.hint) lines.push("", `Hint: ${turn.hint.recommended_action || "-"}  (${turn.hint.source || ""})`);
-  if (view.result) lines.push("", `Result: ${view.result.winners.join(" & ")} win $${view.result.pot} ${view.result.hand_name || ""}` +
-    (view.result.run_out ? `   run out: ${view.result.run_out.join(" ")}` : ""));
-  if (view.game_over) lines.push("", `GAME OVER - ${view.game_over.won ? "you won!" : "finished " + view.game_over.place}`);
-  document.getElementById("table").textContent = lines.join("\n");
-}
-connect();
-fetch("/api/about").then(r => r.json()).then(d => {
-  document.getElementById("sources").innerHTML = "Source code: " + d.sources.map(
-    s => `<a style="color:#93c5fd" href="${s.url}" target="_blank" rel="noopener">${s.name}</a>`).join(" · ");
-});
-</script>
+
+<!-- new game -->
+<div class="overlay hidden" id="ov-new">
+  <div class="sheet">
+    <h2>New game</h2>
+    <label>Table</label>
+    <div class="seg" id="opt-players"><button data-v="6" class="sel">6-max</button><button data-v="9">9-max</button></div>
+    <label>Starting stack</label>
+    <div class="seg" id="opt-stack">
+      <button data-v="20">20bb</button><button data-v="40">40bb</button><button data-v="60">60bb</button>
+      <button data-v="100" class="sel">100bb</button><button data-v="150">150bb</button>
+      <button data-v="200">200bb</button><button data-v="250">250bb</button>
+    </div>
+    <label>Busted players</label>
+    <div class="seg" id="opt-rebuy"><button data-v="0" class="sel">Out (last one standing wins)</button><button data-v="1">Rebuy</button></div>
+    <div class="buttons"><button class="secondary" id="b-new-cancel">Cancel</button><button class="primary" id="b-new-go">Deal</button></div>
+  </div>
+</div>
+
+<!-- menu -->
+<div class="overlay hidden" id="ov-menu">
+  <div class="sheet">
+    <h2>Menu</h2>
+    <div class="menu-list">
+      <button id="m-new">🃏 New game…</button>
+      <button id="m-log">📋 Last hand: bot decisions</button>
+      <button id="m-rebuy">♻️ Rebuys: off</button>
+      <button id="m-cam">👁 Hole cam: off</button>
+    </div>
+    <div class="sources" id="sources"></div>
+    <div class="buttons"><button class="secondary" id="b-menu-close">Close</button></div>
+  </div>
+</div>
+
+<!-- hand log -->
+<div class="overlay hidden" id="ov-log">
+  <div class="sheet">
+    <h2>Last hand</h2>
+    <div id="log"></div>
+    <div class="buttons"><button class="secondary" id="b-log-close">Close</button></div>
+  </div>
+</div>
+
+<!-- game over -->
+<div class="overlay hidden" id="ov-over">
+  <div class="sheet">
+    <div class="go-head"><div class="icon" id="go-icon"></div><div class="t" id="go-title"></div>
+      <div id="go-sub" style="color:var(--muted)"></div></div>
+    <div class="tiles" id="go-tiles"></div>
+    <div style="color:var(--muted);font-size:12px;margin-bottom:4px">Chip counts by hand</div>
+    <canvas id="chart"></canvas>
+    <div class="buttons"><button class="secondary" id="b-over-close">Close</button><button class="primary" id="b-over-new">New game</button></div>
+  </div>
+</div>
+
+<canvas id="confetti" style="display:none"></canvas>
+<div id="toast"></div>
+<script src="/static/app.js"></script>
 </body>
 </html>
