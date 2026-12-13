@@ -211,8 +211,55 @@ class SeatWidget(QWidget):
         card_layout.addWidget(self._card2)
         layout.addLayout(card_layout)
 
+        # Odds badge over the bottom of the hole cards (not in the layout)
+        self._odds_known = None
+        self._odds_cam = None
+        self._odds_label = QLabel(self)
+        self._odds_label.setTextFormat(Qt.TextFormat.RichText)
+        self._odds_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._odds_label.setStyleSheet(
+            "background-color: rgba(15, 20, 30, 215); border-radius: 5px; padding: 1px 6px;")
+        self._odds_label.hide()
+
         # Initial positioning of pos badge
         self._pos_badge.move(0, 5)
+
+    def set_odds(self, known=None, cam=None):
+        """known/cam: (win, tie) fractions or None. Shown as a badge on the cards."""
+        self._odds_known, self._odds_cam = known, cam
+        parts, tips = [], []
+        if known is not None:
+            win, tie = known
+            parts.append(f"<span style='color:#5dade2; font-size:13px; font-weight:800'>{win * 100:.0f}%</span>")
+            tips.append(f"Your odds (from the cards you can see): win {win * 100:.1f}%, tie {tie * 100:.1f}%")
+        if cam is not None and (known is None or abs(cam[0] - known[0]) >= 0.005):
+            win, tie = cam
+            parts.append(f"<span style='color:#c39bd3; font-size:12px; font-weight:700'>👁 {win * 100:.0f}%</span>")
+            tips.append(f"Hole cam (all cards): win {win * 100:.1f}%, tie {tie * 100:.1f}%")
+        if (known and known[1] >= 0.01) or (not known and cam and cam[1] >= 0.01):
+            tie = (known or cam)[1]
+            parts.append(f"<span style='color:#95a5a6; font-size:10px'>tie {tie * 100:.0f}%</span>")
+        if not parts or not self._card1.isVisible():
+            self._odds_label.hide()
+            return
+        self._odds_label.setText("&nbsp;&nbsp;".join(parts))
+        self._odds_label.setToolTip("\n".join(tips))
+        self._odds_label.adjustSize()
+        self._place_odds()
+        self._odds_label.show()
+        self._odds_label.raise_()
+
+    def _place_odds(self):
+        if not self._card1.isVisible():
+            return
+        r = self._card1.geometry().united(self._card2.geometry())
+        lw, lh = self._odds_label.width(), self._odds_label.height()
+        self._odds_label.move(int(r.center().x() - lw / 2), int(r.bottom() - lh - 4))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._odds_label.isVisible():
+            self._place_odds()
 
     def set_player(self, name: str, stack: int, position: str = "",
                    is_hero: bool = False):
@@ -375,6 +422,7 @@ class SeatWidget(QWidget):
 
     def clear(self):
         """Reset all displays."""
+        self.set_odds(None, None)
         self._card1.setGraphicsEffect(None)
         self._card2.setGraphicsEffect(None)
         self._card1.clear()

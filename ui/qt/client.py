@@ -5,6 +5,7 @@ emitting Qt signals for UI updates.
 """
 import os
 import pickle
+import threading
 
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 
@@ -42,6 +43,7 @@ class GameClient(QObject):
     showdown_cards = pyqtSignal(dict)        # {seat: [card1, card2], ...}
     game_over = pyqtSignal(dict)             # {won, place, hands, won_hands, ..., history}
     allin_reveal = pyqtSignal(dict)          # {seat: (card1, card2)} players in an all-in runout
+    odds_updated = pyqtSignal(dict)          # {"known": {seat: (win, tie)}, "cam": {...} | None}
 
     def __init__(self, num_players: int = 6, stack_bb: int = 100,
                  parent: QObject | None = None):
@@ -59,6 +61,10 @@ class GameClient(QObject):
         self._postflop_library = None
         self._previous_street = ""  # Track street changes for animation
         self._board_shown: int | None = None  # all-in runout: board cards revealed so far
+        self._revealed_seats: set[int] = set()  # bots whose cards are face up this hand
+        self._hole_cam = False                  # odds from every real hand (off by default)
+        self._odds_key = None
+        self._odds_gen = 0
         self._rebuy_enabled = True
         self._game_over = False
         self._chip_history: list[list[int]] = []   # stacks per seat: start, then after each hand
@@ -98,6 +104,8 @@ class GameClient(QObject):
         if self._game_over:
             return
         self._board_shown = None
+        self._revealed_seats = set()
+        self._odds_key = None
         if not self._table:
             self.new_game()
         self._hand_decisions = []
@@ -434,6 +442,7 @@ class GameClient(QObject):
             for j, s in enumerate(ws):
                 self._runout_stacks[s] -= share + (1 if j < rem else 0)
         self._board_shown = board_before
+        self._revealed_seats = {p.seat for p in in_hand if not p.is_human}
         self._emit_state()
         self.chips_to_pot.emit({"amount": state.pot})
         self.allin_reveal.emit({p.seat: (self._card_str(p.hand[0]), self._card_str(p.hand[1]))
@@ -456,6 +465,57 @@ class GameClient(QObject):
             self._board_shown = None
             self._emit_state()
             self._end_hand()
+
+    # ---- hand odds ------------------------------------------------------
+
+    def set_hole_cam(self, enabled: bool):
+        """Hole cam on: also show every player's odds from their real cards."""
+        self._hole_cam = enabled
+        self._odds_key = None
+        self._update_odds()
+
+    def _update_odds(self):
+        """Recompute odds in the background when the cards anyone could know change.
+
+        known: what the player can work out - their own cards, the board, and any
+               cards turned face up; hands they can't see count as unknown cards.
+        cam:   (hole cam only) the real odds from every hand.
+        """
+        if not self._table or self._dealing_cards:
+            return
+        state = self._table.state
+        in_hand = [p for p in state.players if p.is_active and p.hand]
+        n_board = len(state.community_cards) if self._board_shown is None else self._board_shown
+        board = list(state.community_cards[:n_board])
+        hand_over = state.is_hand_over and self._board_shown is None
+        visible = {p.seat for p in in_hand
+                   if p.is_human or p.seat in self._revealed_seats or hand_over}
+        known_hands = {p.seat: (tuple(p.hand) if p.seat in visible else None) for p in in_hand}
+        cam_hands = {p.seat: tuple(p.hand) for p in in_hand} if self._hole_cam else None
+        key = (state.hand_number, tuple(board), tuple(sorted(known_hands.items(), key=lambda kv: kv[0])),
+               bool(cam_hands))
+        if key == self._odds_key:
+            return
+        self._odds_key = key
+        self._odds_gen += 1
+        gen = self._odds_gen
+        if not visible:
+            self.odds_updated.emit({"known": {}, "cam": None})
+            if not cam_hands:
+                return
+
+        def work():
+            from engine.equity import equity
+            known = {}
+            if visible:
+                res = equity(known_hands, board)
+                known = {s: v for s, v in res.items() if s in visible}
+            cam = equity(cam_hands, board) if cam_hands and len(cam_hands) >= 2 else (
+                {s: (1.0, 0.0) for s in cam_hands} if cam_hands else None)
+            if gen == self._odds_gen:
+                self.odds_updated.emit({"known": known, "cam": cam})
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _end_hand(self):
         if not self._table:
@@ -537,6 +597,7 @@ class GameClient(QObject):
     def _emit_state(self):
         snapshot = self.get_state_snapshot()
         self.state_updated.emit(snapshot)
+        self._update_odds()
 
         # Detect street changes and emit signals for animation
         current_street = snapshot.get("round", "")
@@ -738,6 +799,7 @@ class GameClient(QObject):
                 self._dealing_cards = False
                 self._deal_sequence = []
                 self._deal_index = 0
+                self._update_odds()
                 self._advance_to_next_actor()
         else:
             # Reset state

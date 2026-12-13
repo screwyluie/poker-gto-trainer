@@ -451,6 +451,13 @@ class MainWindow(QMainWindow):
         self._bot_popup_action.toggled.connect(self._on_bot_popup_toggled)
         view_menu.addAction(self._bot_popup_action)
 
+        view_menu.addSeparator()
+        self._hole_cam_action = QAction("&Hole Cam Odds (All Hands)", self)
+        self._hole_cam_action.setShortcut("O")
+        self._hole_cam_action.setCheckable(True)
+        self._hole_cam_action.toggled.connect(lambda on: self._hole_cam_btn.setChecked(on))
+        view_menu.addAction(self._hole_cam_action)
+
     def _setup_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
@@ -484,6 +491,20 @@ class MainWindow(QMainWindow):
         self._stack_combo.setFixedWidth(80)
         self._stack_combo.currentTextChanged.connect(self._on_stack_changed)
         selector_bar.addWidget(self._stack_combo)
+
+        # Hole cam: every player's real odds. A training "cheat", so it is off by
+        # default and never remembered between sessions.
+        selector_bar.addSpacing(16)
+        self._hole_cam_btn = QPushButton("👁 Hole Cam")
+        self._hole_cam_btn.setCheckable(True)
+        self._hole_cam_btn.setToolTip("Show every player's real odds of winning (O).\n"
+                                      "The game can see all the cards - you can't. Off by default.")
+        self._hole_cam_btn.setStyleSheet(
+            "QPushButton { background-color: #2c3e50; color: #bdc3c7; border: 1px solid #4a5f78; "
+            "border-radius: 4px; padding: 2px 10px; font-size: 11px; }"
+            "QPushButton:checked { background-color: #8e44ad; color: white; border-color: #a569bd; }")
+        self._hole_cam_btn.toggled.connect(self._on_hole_cam_toggled)
+        selector_bar.addWidget(self._hole_cam_btn)
         selector_bar.addStretch()
 
         self._status_label = QLabel("Ready")
@@ -580,6 +601,7 @@ class MainWindow(QMainWindow):
         self._client.bot_deciding.connect(self._on_bot_deciding)
         self._client.game_over.connect(self._on_game_over)
         self._client.allin_reveal.connect(self._on_allin_reveal)
+        self._client.odds_updated.connect(self._on_odds_updated)
         self._client.bot_action.connect(self._on_bot_action)
         self._client.player_folded.connect(self._on_player_folded)
 
@@ -689,6 +711,21 @@ class MainWindow(QMainWindow):
             return
         dlg = BotDecisionDialog(info, self)
         dlg.show()
+
+    def _on_hole_cam_toggled(self, on: bool):
+        if self._hole_cam_action.isChecked() != on:
+            self._hole_cam_action.setChecked(on)
+        self._client.set_hole_cam(on)
+        if not on:
+            for seat in self._table_surface.get_seats():
+                seat.set_odds(seat._odds_known, None)
+
+    def _on_odds_updated(self, info: dict):
+        """Odds badges on the cards: the player's own view, plus hole cam if on."""
+        known = info.get("known") or {}
+        cam = info.get("cam") if self._hole_cam_btn.isChecked() else None
+        for i, seat in enumerate(self._table_surface.get_seats()):
+            seat.set_odds(known.get(i), (cam or {}).get(i))
 
     def _on_rebuy_toggled(self, checked: bool):
         self._settings["rebuy_enabled"] = checked
