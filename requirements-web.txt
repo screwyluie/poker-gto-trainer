@@ -1,0 +1,3 @@
+# Web server (in addition to requirements.txt, minus PyQt6)
+fastapi>=0.110
+uvicorn[standard]>=0.29

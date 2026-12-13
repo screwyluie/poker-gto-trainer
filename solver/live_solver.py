@@ -108,6 +108,13 @@ def range_string(weights, board):
     return ",".join(parts)
 
 
+# Server-wide limits (the web server shares one machine between several tables):
+#   LIVE_SOLVES     how many live solves may run at once (the rest wait their turn)
+#   SOLVER_THREADS  threads per solve (default: every core but one)
+SOLVE_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("LIVE_SOLVES", "1"))))
+SOLVER_THREADS = int(os.environ.get("SOLVER_THREADS", "0")) or None
+
+
 def solve(solver_dir, board, pot, stack, weights, street, threads=None,
           accuracy=1.0, max_iter=100, timeout=300, proc_holder=None):
     """Run one blocking solve. Returns {"meta": ..., "tree": compact tree} or None."""
@@ -118,7 +125,7 @@ def solve(solver_dir, board, pot, stack, weights, street, threads=None,
     r_ip, r_oop = range_string(weights[0], board), range_string(weights[1], board)
     if not r_ip or not r_oop:
         return None
-    threads = threads or max(1, (os.cpu_count() or 2) - 1)  # leave a core for the game
+    threads = threads or SOLVER_THREADS or max(1, (os.cpu_count() or 2) - 1)  # leave a core for the game
     with tempfile.TemporaryDirectory() as tmp:
         out_json = os.path.join(tmp, "result.json")
         text = build_input(board, int(pot), int(stack), r_ip, r_oop, out_json,
@@ -145,6 +152,9 @@ def solve(solver_dir, board, pot, stack, weights, street, threads=None,
     return {"meta": {"board": board, "pot": pot, "stack": stack, "street": street,
                      "seconds": round(time.time() - t0, 1)},
             "tree": compact_tree(tree)}
+
+
+_CANCELLED = object()   # marks a queued solve that was cancelled before it started
 
 
 class LiveSolver:
@@ -187,6 +197,8 @@ class LiveSolver:
         with self._lock:
             for key, holder in list(self._running.items()):
                 if key[0] != hand_id:
+                    if not holder:
+                        holder.append(_CANCELLED)   # still waiting for a slot: skip it
                     for proc in holder:
                         try:
                             proc.kill()
@@ -196,10 +208,13 @@ class LiveSolver:
                 del self._results[key]
 
     def _run(self, key, board, pot, stack, weights, street, holder):
-        try:
-            res = solve(self.solver_dir, board, pot, stack, weights, street, proc_holder=holder)
-        except Exception:
-            res = None
+        res = None
+        with SOLVE_SLOTS:                       # wait for a free solve slot
+            if not holder or holder[0] is not _CANCELLED:
+                try:
+                    res = solve(self.solver_dir, board, pot, stack, weights, street, proc_holder=holder)
+                except Exception:
+                    res = None
         with self._lock:
             self._running.pop(key, None)
             self._results[key] = res

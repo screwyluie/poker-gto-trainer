@@ -1,0 +1,74 @@
+"""GTO hints for a person's decision: preflop charts, then TexasSolver postflop.
+
+Same logic the desktop app used, without Qt.
+"""
+from __future__ import annotations
+
+import logging
+
+from engine.deck import card_str
+
+log = logging.getLogger(__name__)
+
+_LABELS = {"open_raise": "open", "vs_raise": "vs raise", "vs_3bet": "vs 3-bet",
+           "4bet": "vs 4-bet", "allin": "vs all-in"}
+
+
+def gto_hint(engine, player, available, postflop_hint) -> dict | None:
+    if not available:
+        return None
+    try:
+        from bot.preflop_ranges import preflop_strategy, raiser_position
+        from bot.strategy_query import build_query
+        state = engine.state
+        query = build_query(state, player, engine.get_position_name(player.seat))
+        if query.street != "preflop":
+            return postflop_hint(player)
+        raiser = raiser_position(state) if query.scenario != "open_raise" else ""
+        strategy = preflop_strategy(query.hand_name, query.position, query.scenario, raiser)
+        strategy = {a: f for a, f in strategy.items() if f > 0}
+        if not strategy:
+            return None
+        src = f"Preflop chart: {query.position} {_LABELS.get(query.scenario, query.scenario)}"
+        if raiser:
+            src += f" from {raiser}"
+        return {
+            "strategy": strategy,
+            "recommended_action": max(strategy, key=strategy.get),
+            "hand_name": query.hand_name,
+            "source": src,
+        }
+    except Exception:
+        log.exception("preflop hint failed")
+        return None
+
+
+def make_library(live_solver):
+    from strategy.postflop_library import PostflopLibrary
+    return PostflopLibrary(live=live_solver)
+
+
+def postflop_hint(library, engine, player, action_log) -> dict | None:
+    """Solver hint from the pre-solved flops plus live turn/river solves."""
+    try:
+        state = engine.state
+        active = [p for p in state.players if p.is_active]
+        eff = min(p.stack + p.current_bet for p in active) / state.bb_amount
+        in_log = {e["seat"] for e in action_log}
+        two = [p for p in active if p.seat in in_log]
+        eff_chips = min(p.stack + p.current_bet for p in (two or active))
+        hint = library.lookup(
+            action_log, player.seat, [card_str(c) for c in player.hand],
+            [card_str(c) for c in state.community_cards],
+            pot_now=state.pot, current_bet=state.current_bet,
+            hero_stack=player.stack, eff_stack_bb=eff,
+            hand_id=state.hand_number,
+            street_pot=state.pot - sum(p.current_bet for p in state.players),
+            eff_stack=eff_chips,
+        )
+        if hint and hint.get("ev") is not None:
+            hint = {k: v for k, v in hint.items() if k != "ev"}
+        return hint
+    except Exception:
+        log.exception("postflop hint failed")
+        return None

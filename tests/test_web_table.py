@@ -1,0 +1,196 @@
+"""Web table core: full games driven through PokerTable, with privacy checks."""
+import asyncio
+import pickle
+import random
+
+import pytest
+
+import web.core.table as wt
+from web.core.table import PokerTable, Settings
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    for name in ("DEAL_CARD", "BOT_THINK", "STREET_PAUSE", "RUNOUT_REVEAL",
+                 "RUNOUT_STREET", "RUNOUT_END"):
+        monkeypatch.setattr(wt, name, 0)
+
+
+class Harness:
+    """Collects messages per person and answers 'turn' messages with a policy."""
+
+    def __init__(self, loop, people, policy, settings, hands):
+        self.loop, self.policy, self.hands_wanted = loop, policy, hands
+        self.msgs = {u: [] for u, _ in people}
+        self.leaks = []
+        self.errors = []
+        self.table = PokerTable("t1", settings)
+        self.table.attach(loop, self.send)
+        self.table.new_game(people, settings)
+        for u, _ in people:
+            self.table.connect(u)
+        self.done = loop.create_future()
+        self.hands_played = 0
+
+    def send(self, user, msg):
+        self.msgs[user].append(msg)
+        if msg["t"] == "update":
+            self.check_privacy(user, msg["view"])
+            for e in msg["events"]:
+                if e["type"] == "hand_end":
+                    self.hands_played += 1
+                    self.loop.call_soon(self.after_hand)
+        elif msg["t"] == "turn":
+            kind, amount = self.policy(msg["legal"])
+            self.loop.call_soon(self.act, user, kind, amount)
+
+    def act(self, user, kind, amount):
+        err = self.table.act(user, kind, amount)
+        if err:
+            self.errors.append((kind, amount, err))
+
+    def after_hand(self):
+        if self.done.done():
+            return
+        if self.table.game_over or self.hands_played >= self.hands_wanted:
+            self.done.set_result(True)
+        elif self.table._phase == "between":
+            self.table.next_hand()
+
+    def check_privacy(self, user, view):
+        if not view.get("started"):
+            return
+        me = view["you"]["seat"]
+        hand_live = view["phase"] in ("dealing", "acting")
+        for p in view["players"]:
+            if p["cards"] and p["seat"] != me:
+                seat_is_person = not p["is_bot"]
+                if hand_live:                       # nobody else's cards during a hand
+                    self.leaks.append((user, view["hand"], p["seat"], view["phase"]))
+                elif seat_is_person and not (view["result"] or {}).get("showdown") \
+                        and view["phase"] != "runout":
+                    self.leaks.append((user, view["hand"], p["seat"], "folded person shown"))
+
+
+def run(people, policy, settings=Settings(), hands=40, seed=1):
+    random.seed(seed)
+    loop = asyncio.new_event_loop()
+    try:
+        h = Harness(loop, people, policy, settings, hands)
+        h.table.next_hand()
+        loop.run_until_complete(asyncio.wait_for(h.done, 120))
+        return h
+    finally:
+        _close(loop)
+
+
+def _close(loop):
+    """Cancel leftover odds tasks so closing the loop is quiet."""
+    for task in asyncio.all_tasks(loop):
+        task.cancel()
+    loop.run_until_complete(asyncio.sleep(0.01))
+    loop.close()
+
+
+def calling_station(legal):
+    if legal["check"]:
+        return "check", None
+    if legal["call"] is not None:
+        return "call", None
+    return "all_in", None
+
+
+def shover(legal):
+    return ("all_in", None) if legal["all_in"] else calling_station(legal)
+
+
+def chips(table):
+    return sum(p.stack for p in table.engine.state.players)
+
+
+def test_solo_game_plays_and_conserves_chips():
+    h = run([("ann", "Ann")], calling_station, Settings(6, 100, rebuy=True), hands=30)
+    assert h.hands_played >= 30
+    assert chips(h.table) == 6 * 1000
+    assert not h.errors and not h.leaks
+
+
+def test_game_over_with_rebuys_off():
+    h = run([("ann", "Ann")], shover, Settings(6, 20, rebuy=False), hands=5000, seed=3)
+    assert h.table.game_over is not None
+    summary = h.table.game_over_for("ann")
+    assert summary and summary["hands"] > 0
+    assert summary["won"] == (summary["place"] == 1)
+    assert all(len(row) == 6 for row in summary["history"])
+    assert not h.errors and not h.leaks
+
+
+def test_two_people_never_see_each_others_cards():
+    h = run([("ann", "Ann"), ("bob", "Bob")], calling_station, Settings(6, 100, rebuy=True), hands=40)
+    assert h.hands_played >= 40
+    assert not h.leaks, h.leaks[:5]
+    assert not h.errors
+
+
+def test_illegal_actions_are_refused():
+    loop = asyncio.new_event_loop()
+    try:
+        t = PokerTable("t", Settings(6, 100))
+        turns = []
+        t.attach(loop, lambda u, m: turns.append(m) if m["t"] == "turn" else None)
+        t.new_game([("ann", "Ann")])
+        t.connect("ann")
+        assert t.act("ann", "check", None) == "Not your turn"       # still dealing
+        t.next_hand()
+
+        async def wait_turn():
+            while not turns:
+                await asyncio.sleep(0.01)
+        loop.run_until_complete(asyncio.wait_for(wait_turn(), 30))
+        legal = turns[-1]["legal"]
+        assert t.act("bob", "fold", None) == "Not your turn"
+        if legal["raise"]:
+            assert t.act("ann", "raise", legal["raise"]["min"] - 1) is not None   # below minimum
+            assert t.act("ann", "raise", "lots") is not None
+        if legal["call"] is not None:
+            assert t.act("ann", "check", None) is not None                    # can't check facing a bet
+        assert t.act("ann", "teleport", 5) is not None
+    finally:
+        _close(loop)
+
+
+def test_table_survives_save_and_load_mid_hand():
+    loop = asyncio.new_event_loop()
+    try:
+        t = PokerTable("t", Settings(6, 100))
+        turns = []
+        t.attach(loop, lambda u, m: turns.append(m) if m["t"] == "turn" else None)
+        t.new_game([("ann", "Ann")])
+        t.connect("ann")
+        t.next_hand()
+
+        async def wait_turn():
+            while not turns:
+                await asyncio.sleep(0.01)
+        loop.run_until_complete(asyncio.wait_for(wait_turn(), 30))
+        before = t.view_for("ann")
+        t2 = pickle.loads(pickle.dumps(t))
+        got = []
+        t2.attach(loop, lambda u, m: got.append(m))
+        t2.connect("ann")
+        loop.run_until_complete(asyncio.sleep(0.05))
+        after = t2.view_for("ann")
+        for k in ("hand", "board", "pot", "to_act", "dealer"):
+            assert before[k] == after[k], k
+        assert [p["cards"] for p in before["players"]] == [p["cards"] for p in after["players"]]
+        assert any(m["t"] == "turn" for m in got)        # resumes waiting for Ann
+    finally:
+        _close(loop)
+
+
+def test_hole_cam_refused_with_other_people():
+    t = PokerTable("t", Settings(6, 100))
+    t.new_game([("ann", "Ann"), ("bob", "Bob")])
+    assert t.set_hole_cam("ann", True) is False
+    t.new_game([("ann", "Ann")])
+    assert t.set_hole_cam("ann", True) is True

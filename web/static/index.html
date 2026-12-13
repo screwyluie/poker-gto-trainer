@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poker GTO Trainer - server test page</title>
+<style>
+  body { font: 14px system-ui, sans-serif; background: #111827; color: #e5e7eb; margin: 16px; }
+  button { margin: 2px; padding: 8px 12px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; }
+  button:disabled { background: #374151; color: #9ca3af; }
+  #table { white-space: pre; font: 13px ui-monospace, monospace; background: #0b1220; padding: 10px;
+           border-radius: 8px; overflow-x: auto; }
+  .note { color: #9ca3af; }
+</style>
+</head>
+<body>
+<h2>Poker GTO Trainer — server test page</h2>
+<p class="note">Step 1 check: this plain page talks to the new server. The real table arrives in step 2.</p>
+<div>
+  <button onclick="send({t:'new_game', players:6, stack_bb:100, rebuy:false})">New game</button>
+  <button onclick="send({t:'next_hand'})">Next hand</button>
+  <button onclick="send({t:'run_out'})">Run it out</button>
+  <label><input type="checkbox" onchange="send({t:'hole_cam', on:this.checked})"> Hole cam</label>
+</div>
+<div id="acts"></div>
+<div id="table">connecting…</div>
+<script>
+let ws, view = null, turn = null, odds = null;
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws${location.search}`);
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.t === "update") { view = msg.view; if (view.to_act !== view.you.seat) turn = null; }
+    if (msg.t === "turn") turn = msg;
+    if (msg.t === "odds") odds = msg;
+    if (msg.t === "error") alert(msg.message);
+    draw();
+  };
+  ws.onclose = () => setTimeout(connect, 1500);
+}
+function send(o) { ws && ws.readyState === 1 && ws.send(JSON.stringify(o)); }
+function draw() {
+  const a = document.getElementById("acts"); a.innerHTML = "";
+  if (turn) {
+    const L = turn.legal;
+    const b = (label, msg) => { const x = document.createElement("button"); x.textContent = label;
+      x.onclick = () => send(msg); a.appendChild(x); };
+    if (L.fold) b("Fold", {t: "act", type: "fold"});
+    if (L.check) b("Check", {t: "act", type: "check"});
+    if (L.call != null) b("Call $" + L.call, {t: "act", type: "call"});
+    if (L.raise) b((L.raise.kind === "bet" ? "Bet $" : "Raise to $") + L.raise.min, {t: "act", type: L.raise.kind, amount: L.raise.min});
+    if (L.all_in != null) b("All-in $" + L.all_in, {t: "act", type: "all_in"});
+  }
+  if (!view || !view.started) { document.getElementById("table").textContent = "No game yet - press New game."; return; }
+  const lines = [`Hand #${view.hand}  ${view.round}  pot $${view.pot}  board: ${view.board.join(" ") || "-"}   [${view.phase}]`, ""];
+  for (const p of view.players) {
+    const o = odds && odds.known && odds.known[p.seat], c = odds && odds.cam && odds.cam[p.seat];
+    lines.push(`${view.to_act === p.seat ? "▶" : " "} ${(p.position || "").padEnd(6)} ${p.name.padEnd(8)} $${String(p.stack).padEnd(6)}` +
+      ` bet ${String(p.bet).padEnd(5)} ${(p.cards || (p.has_cards && p.in_hand ? ["??", "??"] : [])).join(" ").padEnd(6)}` +
+      `${p.out ? " OUT" : p.folded ? " folded" : p.all_in ? " ALL-IN" : ""}` +
+      `${o ? "  win " + Math.round(o[0] * 100) + "%" : ""}${c ? "  👁 " + Math.round(c[0] * 100) + "%" : ""}`);
+  }
+  if (turn && turn.hint) lines.push("", `Hint: ${turn.hint.recommended_action || "-"}  (${turn.hint.source || ""})`);
+  if (view.result) lines.push("", `Result: ${view.result.winners.join(" & ")} win $${view.result.pot} ${view.result.hand_name || ""}` +
+    (view.result.run_out ? `   run out: ${view.result.run_out.join(" ")}` : ""));
+  if (view.game_over) lines.push("", `GAME OVER - ${view.game_over.won ? "you won!" : "finished " + view.game_over.place}`);
+  document.getElementById("table").textContent = lines.join("\n");
+}
+connect();
+</script>
+</body>
+</html>
