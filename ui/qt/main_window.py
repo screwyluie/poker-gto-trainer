@@ -890,7 +890,14 @@ class MainWindow(QMainWindow):
         winner = info.get("winner", "?")
         pot = info.get("pot_size", 0)
         hero_change = info.get("hero_stack_change", 0)
-        self._status_label.setText(f"Hand over: {winner} wins ${pot}")
+        winnings = info.get("winnings") or {}
+        names = {p["seat"]: p["name"] for p in self._client.get_state_snapshot().get("players", [])}
+        hand = f" ({info['hand_name']})" if info.get("hand_name") else ""
+        if len(winnings) > 1:
+            parts = ", ".join(f"{names.get(s, s)} ${a}" for s, a in winnings.items())
+            self._status_label.setText(f"Split pot: {parts}{hand}")
+        else:
+            self._status_label.setText(f"Hand over: {winner} wins ${pot}{hand}")
         self._status_label.setStyleSheet(
             "color: #2ecc71;" if hero_change >= 0 else "color: #e74c3c;")
         self.statusBar().showMessage(
@@ -983,10 +990,13 @@ class MainWindow(QMainWindow):
 
     def _on_winner_collects_pot(self, info: dict):
         """Handle winner collects pot signal - animate chips collection."""
-        winner_seat = info["winner_seat"]
-        amount = info["amount"]
-
-        self._animation_manager.collect_chips_by_winner(winner_seat, amount)
+        winnings = info.get("winnings") or {info["winner_seat"]: info["amount"]}
+        seats = self._table_surface.get_seats()
+        for i, (seat, amount) in enumerate(winnings.items()):
+            if i == 0:
+                self._animation_manager.collect_chips_by_winner(seat, amount)
+            elif seat < len(seats):
+                seats[seat].show_win_animation(f"+${amount}")
 
     def _on_showdown_cards(self, info: dict):
         """Handle showdown cards signal - reveal all cards with animations."""

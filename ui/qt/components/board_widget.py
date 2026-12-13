@@ -47,6 +47,7 @@ class PotDisplay(QLabel):
         if amount > old_amount:
             self._animate_countup(old_amount, amount)
         else:
+            self._countup_gen = getattr(self, "_countup_gen", 0) + 1  # cancel any count-up
             self.setText(f"Pot: ${amount}")
 
     def _apply_style(self, amount: int):
@@ -74,22 +75,22 @@ class PotDisplay(QLabel):
         """)
 
     def _animate_countup(self, from_amount: int, to_amount: int):
-        """Animate pot counting up."""
+        """Animate pot counting up. A newer count-up cancels any still running."""
         if from_amount >= to_amount:
             return
+        self._countup_gen = getattr(self, "_countup_gen", 0) + 1
+        gen = self._countup_gen
 
         steps = min(10, to_amount - from_amount)
         delay = 200 // steps
+        for i in range(1, steps + 1):
+            value = to_amount if i == steps else from_amount + (to_amount - from_amount) * i // steps
 
-        current = from_amount
-        for i in range(steps):
-            current += (to_amount - from_amount) // steps
-            final_current = to_amount if i == steps - 1 else current
+            def update(v=value):
+                if gen == self._countup_gen:
+                    self.setText(f"Pot: ${v}")
 
-            def update():
-                self.setText(f"Pot: ${final_current}")
-
-            QTimer.singleShot(i * delay, update)
+            QTimer.singleShot((i - 1) * delay, update)
 
     def paintEvent(self, event):
         """Add subtle depth effect to pot display."""

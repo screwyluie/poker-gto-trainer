@@ -406,13 +406,21 @@ class GameClient(QObject):
         winner_seat = 0
         pot_size = self._table.state.pot
 
+        # What each winner actually got, across the main pot and any side pots.
+        # Ties split a pot (odd chip to the first winner), same as the engine pays out.
+        winnings: dict[int, int] = {}
+        hand_name = ""
         if results and results.get("distributions"):
-            dist = results["distributions"][0]
-            winner_seat = dist["winners"][0]
-            for p in self._table.state.players:
-                if p.seat == winner_seat:
-                    winner_name = p.name
-                    break
+            for dist in results["distributions"]:
+                ws = dist["winners"]
+                share, rem = divmod(dist["amount"], len(ws))
+                for j, s in enumerate(ws):
+                    winnings[s] = winnings.get(s, 0) + share + (1 if j < rem else 0)
+            first = results["distributions"][0]
+            winner_seat = first["winners"][0]
+            hand_name = first.get("hand") or ""
+            names = {p.seat: p.name for p in self._table.state.players}
+            winner_name = " & ".join(names[s] for s in winnings)
 
         # Build bot summary for the dialog — include revealed hands
         bot_cards = {}
@@ -429,6 +437,7 @@ class GameClient(QObject):
         self.winner_collects_pot.emit({
             "winner_seat": winner_seat,
             "amount": pot_size,
+            "winnings": winnings,
         })
 
         # Emit showdown cards signal
@@ -452,6 +461,8 @@ class GameClient(QObject):
             self._table.update_eliminations()
 
         self.hand_ended.emit({
+            "winnings": winnings,
+            "hand_name": hand_name,
             "winner": winner_name,
             "pot_size": pot_size,
             "hero_stack_change": hero_change,
