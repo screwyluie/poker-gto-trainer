@@ -95,6 +95,17 @@ function seatPoint(seat) {
   return { x: g.cx + g.rx * 1.0 * Math.cos(a), y: g.cy + g.ry * 1.0 * Math.sin(a) };
 }
 
+function betPoint(el, pt) {
+  // From the seat toward the middle, just past the edge of the seat (cards included)
+  const g = S.geo;
+  const dx = g.cx - pt.x, dy = g.cy - pt.y, d = Math.hypot(dx, dy) || 1;
+  const ux = dx / d, uy = dy / d;
+  const hw = el.offsetWidth / 2, hh = el.offsetHeight / 2;
+  const exit = Math.min(Math.abs(ux) > 1e-3 ? hw / Math.abs(ux) : 1e9, Math.abs(uy) > 1e-3 ? hh / Math.abs(uy) : 1e9);
+  const t = Math.min(exit + g.cardW * 0.55, d * 0.78);
+  return { x: pt.x + ux * t, y: pt.y + uy * t };
+}
+
 function toward(p, f) {
   const g = S.geo;
   return { x: g.cx + (p.x - g.cx) * f, y: g.cy + (p.y - g.cy) * f };
@@ -236,7 +247,7 @@ function renderSeats() {
     if (!el) {
       el = document.createElement("div");
       el.className = "seat";
-      el.innerHTML = '<div class="cards"></div><div class="plate"><span class="pos"></span>' +
+      el.innerHTML = '<div class="cards"></div><div class="plate"><span class="pos"></span><span class="dbtn">D</span>' +
         '<div class="name"></div><div class="stack"></div></div><div class="act"></div>';
       table.appendChild(el);
       S.seatEls[p.seat] = el;
@@ -251,6 +262,7 @@ function renderSeats() {
     el.querySelector(".pos").textContent = p.position || "";
     el.querySelector(".pos").style.display = p.position && !p.out ? "" : "none";
     el.querySelector(".name").textContent = p.is_you ? "You" : p.name;
+    el.querySelector(".dbtn").style.display = v.dealer === p.seat && !p.out ? "" : "none";
     const stack = el.querySelector(".stack");
     if (p.out) stack.innerHTML = '<span class="tag out">OUT</span>';
     else if (p.all_in) stack.innerHTML = '<span class="tag allin">ALL-IN</span>';
@@ -265,7 +277,7 @@ function renderSeats() {
     if (p.bet > 0 && v.phase !== "runout") {
       bets.add(p.seat);
       let b = table.querySelector(`.bet[data-seat="${p.seat}"]:not([data-flying])`);
-      const bp = toward(pt, p.is_you ? 0.5 : 0.56);
+      const bp = betPoint(el, pt);
       if (!b) {
         b = document.createElement("div");
         b.className = "bet";
@@ -278,16 +290,6 @@ function renderSeats() {
     }
   }
   table.querySelectorAll(".bet:not([data-flying])").forEach((b) => { if (!bets.has(+b.dataset.seat)) b.remove(); });
-  // dealer button
-  const d = $("dealer");
-  if (v.dealer != null && v.players[v.dealer]) {
-    const pt = seatPoint(v.dealer);
-    const dp = toward(pt, 0.62);
-    const side = (pt.x >= g.cx - 1 ? -1 : 1) * g.cardW * 1.7;
-    d.style.display = "";
-    d.style.left = dp.x + side + "px";
-    d.style.top = dp.y + "px";
-  }
 }
 
 function renderSeatCards(el, p) {
@@ -421,7 +423,7 @@ function renderControls() {
     bc.disabled = !L.check && L.call == null;
     bc.textContent = L.check ? "Check" : (L.call != null ? `Call $${L.call}` : "Call");
     ba.disabled = L.all_in == null;
-    ba.textContent = L.all_in != null ? `All-In $${L.all_in + (L.your_bet || 0)}` : "All-In";
+    ba.textContent = L.all_in != null && window.innerWidth >= 600 ? `All-In $${L.all_in + (L.your_bet || 0)}` : "All-In";
     if (L.raise) {
       slider.disabled = amount.disabled = false;
       slider.min = L.raise.min; slider.max = L.raise.max;
@@ -518,9 +520,18 @@ function renderHint() {
   const rec = h.recommended_action || strat[0][0];
   box.innerHTML = `<div class="hand">Hand: ${esc(h.hand_name || "")}</div>` +
     `<div class="src">${esc(h.source || "")}</div>` +
-    strat.map(([a, f]) => `<div class="row"><span>${esc(a)}</span><div class="barbg"><div class="bar" ` +
-      `style="width:${Math.round(f * 100)}%"></div></div><span>${Math.round(f * 100)}%</span></div>`).join("") +
-    `<div class="rec">Recommended: ${esc(rec)}</div>`;
+    strat.map(([a, f]) => `<div class="row"><span style="color:${actionColor(a)}">${esc(a)}</span>` +
+      `<div class="barbg"><div class="bar" style="width:${Math.round(f * 100)}%;background:${actionColor(a)}"></div></div>` +
+      `<span>${Math.round(f * 100)}%</span></div>`).join("") +
+    `<div class="rec">Recommended: <span style="color:${actionColor(rec)}">${esc(rec)}</span></div>`;
+}
+
+const ACTION_COLORS = [["fold", "#e74c3c"], ["check", "#95a5a6"], ["call", "#2ecc71"], ["all", "#9b59b6"],
+  ["raise", "#f39c12"], ["bet", "#f39c12"], ["3bet", "#e67e22"], ["4bet", "#d35400"], ["5bet", "#8e44ad"]];
+function actionColor(a) {
+  const k = String(a).toLowerCase().replace(/[\s_-]/g, "");
+  for (const [key, col] of ACTION_COLORS) if (k.startsWith(key)) return col;
+  return "#3498db";
 }
 
 function esc(s) {
