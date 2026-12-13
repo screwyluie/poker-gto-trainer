@@ -3,14 +3,21 @@
 #   docker build -t poker-trainer:latest .
 #
 # Stage 1 builds TexasSolver (AGPL-3.0, https://github.com/bupticybee/TexasSolver,
-# console branch). Stage 2 is the Python web server.
+# console branch) from a local copy of its source, passed in as the extra build
+# context "texassolver" (see deploy/docker-compose.yml). Stage 2 is the Python
+# web server.
+#
+# Without compose:
+#   docker build --build-context texassolver=../TexasSolver -t poker-trainer:latest .
 
 FROM python:3.11-slim-bookworm AS solver
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git cmake build-essential ca-certificates \
+ && apt-get install -y --no-install-recommends cmake build-essential \
  && rm -rf /var/lib/apt/lists/*
-ARG TEXAS_SOLVER_REF=console
-RUN git clone --depth 1 --branch ${TEXAS_SOLVER_REF} https://github.com/bupticybee/TexasSolver.git /opt/TexasSolver
+COPY --from=texassolver . /opt/TexasSolver
+# Start from a clean build folder (the copy may hold a build from another machine)
+RUN rm -rf /opt/TexasSolver/build /opt/TexasSolver/install /opt/TexasSolver/.git \
+ && test -f /opt/TexasSolver/CMakeLists.txt && test -d /opt/TexasSolver/resources
 WORKDIR /opt/TexasSolver/build
 RUN cmake .. -DCMAKE_BUILD_TYPE=Release && make -j"$(nproc)" \
  && test -x /opt/TexasSolver/build/console_solver

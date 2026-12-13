@@ -9,6 +9,7 @@ On the server:
 | path | what |
 |---|---|
 | `~/projects/poker-gto-trainer/` | the project: code, Dockerfile, `deploy/docker-compose.yml` |
+| `~/projects/TexasSolver/` | TexasSolver source (console branch); the image compiles it |
 | `/vault-cache/container-stuff/poker-trainer/data/` | saved tables (the app writes here) |
 | `/vault-cache/container-stuff/poker-trainer/solver_postflop/` | your pre-solved flops, mounted read-only |
 
@@ -24,6 +25,7 @@ VAULT=/vault-cache/container-stuff/poker-trainer
 
 rsync -a --delete --exclude data/solver_postflop --exclude data/web \
       ./ $SERVER:projects/poker-gto-trainer/
+rsync -a --delete --exclude build --exclude install ~/TexasSolver/ $SERVER:projects/TexasSolver/
 ssh $SERVER "mkdir -p $VAULT/data $VAULT/solver_postflop && sudo chown -R 1000:1000 $VAULT/data"
 rsync -a --info=progress2 data/solver_postflop/ $SERVER:$VAULT/solver_postflop/
 ```

@@ -15,6 +15,10 @@ services:
   poker-trainer:
     build:
       context: ..               # the project folder
+      additional_contexts:
+        # TexasSolver source (console branch), next to this project:
+        # ~/projects/TexasSolver
+        texassolver: ../../TexasSolver
     image: poker-trainer:latest
     container_name: poker-trainer
     restart: unless-stopped
