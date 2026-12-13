@@ -248,8 +248,7 @@ class SeatWidget(QWidget):
             self.set_player(self._name, self._stack, self._position, self._is_hero)
 
     def _apply_eliminated(self):
-        self._card1.hide()
-        self._card2.hide()
+        # Cards from the hand they busted on stay visible until the next deal
         self._pos_badge.hide()
         self._bet_label.setText("")
         self._action_label.setText("")
@@ -380,8 +379,12 @@ class SeatWidget(QWidget):
         self._card2.setGraphicsEffect(None)
         self._card1.clear()
         self._card2.clear()
-        self._card1.show()
-        self._card2.show()
+        if getattr(self, "_eliminated", False):
+            self._card1.hide()          # out of the game: no cards from here on
+            self._card2.hide()
+        else:
+            self._card1.show()
+            self._card2.show()
 
         self._bet_label.setText("")
         self._action_label.setText("")

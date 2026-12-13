@@ -579,6 +579,7 @@ class MainWindow(QMainWindow):
         self._client.hand_ended.connect(self._on_hand_ended)
         self._client.bot_deciding.connect(self._on_bot_deciding)
         self._client.game_over.connect(self._on_game_over)
+        self._client.allin_reveal.connect(self._on_allin_reveal)
         self._client.bot_action.connect(self._on_bot_action)
         self._client.player_folded.connect(self._on_player_folded)
 
@@ -992,15 +993,35 @@ class MainWindow(QMainWindow):
         """Handle winner collects pot signal - animate chips collection."""
         winnings = info.get("winnings") or {info["winner_seat"]: info["amount"]}
         seats = self._table_surface.get_seats()
+        for s in seats:                 # no bet chips left beside anyone once the pot is awarded
+            s.clear_chips()
         for i, (seat, amount) in enumerate(winnings.items()):
             if i == 0:
                 self._animation_manager.collect_chips_by_winner(seat, amount)
             elif seat < len(seats):
                 seats[seat].show_win_animation(f"+${amount}")
 
+    def _on_allin_reveal(self, cards: dict):
+        """All-in before the river: flip the players' cards before the board runs out."""
+        seats = self._table_surface.get_seats()
+        self._revealed_seats = set(cards)
+        self._action_buttons.disable_all()
+        self._gto_panel.update_strategy(None)
+        self._status_label.setText("All-in - running it out")
+        self.statusBar().showMessage("All-in - dealing the rest of the board")
+        self._status_label.setStyleSheet("color: #f39c12;")
+        for seat, (c1, c2) in cards.items():
+            if seat < len(seats):
+                seats[seat]._card1.set_card(c1, face_up=False)
+                seats[seat]._card2.set_card(c2, face_up=False)
+                QTimer.singleShot(150, lambda s=seat: self._animation_manager.flip_card(s, 0))
+                QTimer.singleShot(300, lambda s=seat: self._animation_manager.flip_card(s, 1))
+
     def _on_showdown_cards(self, info: dict):
         """Handle showdown cards signal - reveal all cards with animations."""
-        bot_cards = info.get("bot_cards", {})
+        revealed = getattr(self, "_revealed_seats", set())
+        self._revealed_seats = set()
+        bot_cards = {s: c for s, c in info.get("bot_cards", {}).items() if s not in revealed}
         hero_cards = info.get("hero_cards")
 
         seats = self._table_surface.get_seats()

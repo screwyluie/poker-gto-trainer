@@ -41,6 +41,7 @@ class GameClient(QObject):
     winner_collects_pot = pyqtSignal(dict)   # {winner_seat, amount}
     showdown_cards = pyqtSignal(dict)        # {seat: [card1, card2], ...}
     game_over = pyqtSignal(dict)             # {won, place, hands, won_hands, ..., history}
+    allin_reveal = pyqtSignal(dict)          # {seat: (card1, card2)} players in an all-in runout
 
     def __init__(self, num_players: int = 6, stack_bb: int = 100,
                  parent: QObject | None = None):
@@ -57,6 +58,7 @@ class GameClient(QObject):
         self._action_log: list[dict] = []   # per-hand action history for postflop hints
         self._postflop_library = None
         self._previous_street = ""  # Track street changes for animation
+        self._board_shown: int | None = None  # all-in runout: board cards revealed so far
         self._rebuy_enabled = True
         self._game_over = False
         self._chip_history: list[list[int]] = []   # stacks per seat: start, then after each hand
@@ -95,6 +97,7 @@ class GameClient(QObject):
         """Deal a new hand with animation."""
         if self._game_over:
             return
+        self._board_shown = None
         if not self._table:
             self.new_game()
         self._hand_decisions = []
@@ -136,12 +139,13 @@ class GameClient(QObject):
                 "action_type": action.type.value,
             })
 
+        board_before = len(state.community_cards)
         state = self._table.process_action(action)
-        self._emit_state()
         if not state.is_hand_over:
+            self._emit_state()
             self._advance_to_next_actor()
         else:
-            self._end_hand()
+            self._finish_hand(board_before)
 
     # ---- save / resume -------------------------------------------------
 
@@ -305,7 +309,7 @@ class GameClient(QObject):
         if not self._table:
             return {}
         s = self._table.state
-        return {
+        snap = {
             "round": s.round,
             "is_hand_over": s.is_hand_over,
             "pot": s.pot,
@@ -331,10 +335,19 @@ class GameClient(QObject):
                 for p in s.players
             ],
         }
+        if self._board_shown is not None:
+            snap["community_cards"] = snap["community_cards"][:self._board_shown]
+            snap["round"] = {0: "preflop", 3: "flop", 4: "turn"}.get(self._board_shown, "river")
+            snap["is_hand_over"] = False
+            snap["current_seat"] = -1
+            stacks = getattr(self, "_runout_stacks", {})
+            for p in snap["players"]:
+                p["stack"] = stacks.get(p["seat"], p["stack"])
+        return snap
 
     def _advance_to_next_actor(self):
         """Process only the next actor, not all bots at once."""
-        if not self._table:
+        if not self._table or self._table.state.is_hand_over:
             return
         state = self._table.state
 
@@ -366,6 +379,7 @@ class GameClient(QObject):
                 self._bots[current.seat] = bot
 
             self.bot_deciding.emit(current.seat)
+            board_before = len(state.community_cards)
             available = self._table.get_available_actions()
             pos_name = self._table.get_position_name(current.seat)
             action = bot.decide(state, available, pos_name)
@@ -390,11 +404,58 @@ class GameClient(QObject):
             self._log_action(current.seat, action)
             state = self._table.process_action(action)
             self._record_decision(current.seat, action, bot.last_source)
-            self._emit_state()
 
             # Check if hand over
             if state.is_hand_over:
-                self._end_hand()
+                self._finish_hand(board_before)
+            else:
+                self._emit_state()
+
+    # ---- all-in runout ---------------------------------------------------
+
+    RUNOUT_REVEAL_MS = 1300   # after the all-in players' cards flip
+    RUNOUT_STREET_MS = 1200   # between flop, turn and river
+
+    def _finish_hand(self, board_before: int):
+        """Hand just ended. If players were all-in before the river, show it like
+        a real table: flip their cards, then deal the board street by street."""
+        state = self._table.state
+        in_hand = [p for p in state.players if p.is_active and p.hand]
+        if board_before >= 5 or len(in_hand) < 2 or len(state.community_cards) <= board_before:
+            self._emit_state()
+            self._end_hand()
+            return
+        # The engine has already paid out; show pre-payout stacks until the river is dealt
+        self._runout_stacks = {p.seat: p.stack for p in state.players}
+        results = self._table.get_showdown_results() or {}
+        for dist in results.get("distributions", []):
+            ws = dist["winners"]
+            share, rem = divmod(dist["amount"], len(ws))
+            for j, s in enumerate(ws):
+                self._runout_stacks[s] -= share + (1 if j < rem else 0)
+        self._board_shown = board_before
+        self._emit_state()
+        self.chips_to_pot.emit({"amount": state.pot})
+        self.allin_reveal.emit({p.seat: (self._card_str(p.hand[0]), self._card_str(p.hand[1]))
+                                for p in in_hand if not p.is_human})
+        steps = [n for n in (3, 4, 5) if n > board_before]
+        delay = self.RUNOUT_REVEAL_MS
+        hand_no = state.hand_number
+        for n in steps:
+            QTimer.singleShot(delay, lambda n=n: self._runout_step(hand_no, n))
+            delay += self.RUNOUT_STREET_MS
+        QTimer.singleShot(delay - self.RUNOUT_STREET_MS + 1000, lambda: self._runout_done(hand_no))
+
+    def _runout_step(self, hand_no: int, shown: int):
+        if self._table and self._table.hand_number == hand_no and self._board_shown is not None:
+            self._board_shown = shown
+            self._emit_state()
+
+    def _runout_done(self, hand_no: int):
+        if self._table and self._table.hand_number == hand_no and self._board_shown is not None:
+            self._board_shown = None
+            self._emit_state()
+            self._end_hand()
 
     def _end_hand(self):
         if not self._table:
