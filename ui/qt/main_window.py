@@ -549,8 +549,8 @@ class MainWindow(QMainWindow):
         bottom_row.addWidget(self._action_buttons, stretch=1)
 
         self._btn_next_hand = QPushButton("Next Hand")
-        self._btn_next_hand.setFixedSize(100, 38)
-        self._btn_next_hand.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self._btn_next_hand.setFixedSize(100, 26)
+        self._btn_next_hand.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         self._btn_next_hand.setStyleSheet(
             "QPushButton { background-color: #2980b9; color: white; border-radius: 4px; }"
             "QPushButton:hover { background-color: #3498db; }"
@@ -560,19 +560,20 @@ class MainWindow(QMainWindow):
         self._game_started = False
         self._btn_next_hand.setText("New Game")
         self._btn_next_hand.setVisible(True)
-        bottom_row.addWidget(self._btn_next_hand)
+        # Sits on the bet-size row after Set, so the big action buttons never resize
+        self._action_buttons.add_row_button(self._btn_next_hand, gap=12)
 
         # After a hand that ended before the river: deal the rest of the board
         self._btn_run_out = QPushButton("Run It Out")
-        self._btn_run_out.setFixedSize(100, 38)
-        self._btn_run_out.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self._btn_run_out.setFixedSize(100, 26)
+        self._btn_run_out.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         self._btn_run_out.setStyleSheet(
             "QPushButton { background-color: #d35400; color: white; border-radius: 4px; }"
             "QPushButton:hover { background-color: #e67e22; }"
         )
         self._btn_run_out.clicked.connect(self._on_run_out)
         self._btn_run_out.setVisible(False)
-        bottom_row.addWidget(self._btn_run_out)
+        self._action_buttons.add_row_button(self._btn_run_out, gap=6)
 
         main_layout.addLayout(bottom_row)
 

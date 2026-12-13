@@ -95,6 +95,7 @@ class ActionButtons(QWidget):
         preset_row.addWidget(self._btn_manual_confirm)
         preset_row.addStretch()
         layout.addLayout(preset_row)
+        self._preset_row = preset_row
 
         # Row 3: Main action buttons
         btn_row = QHBoxLayout()
@@ -343,6 +344,12 @@ class ActionButtons(QWidget):
                                border-radius: 3px; font-weight: bold; }
                    QPushButton:hover { background-color: #3498db; }
                    QPushButton:disabled { background-color: #555; color: #888; }"""
+
+    def add_row_button(self, btn, gap: int = 0):
+        """Put an extra button (Next Hand, Run It Out) on the preset row, after Set."""
+        if gap:
+            self._preset_row.insertSpacing(self._preset_row.count() - 1, gap)
+        self._preset_row.insertWidget(self._preset_row.count() - 1, btn)
 
     def disable_all(self):
         self._btn_fold.setEnabled(False)
