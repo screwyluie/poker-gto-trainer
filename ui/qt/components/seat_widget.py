@@ -261,8 +261,9 @@ class SeatWidget(QWidget):
         if not parts or not self._card1.isVisible():
             self._odds_label.hide()
             return
-        tips.append(f"Green = better than an even share ({fair:.0f}% with {players} in the hand), "
-                    "amber = about even, red = worse.")
+        lo, hi = fair * 0.8, fair * 1.2
+        tips.append(f"An even share with {players} in the hand is {fair:.0f}% (a tie counts as half).\n"
+                    f"Green = above {hi:.0f}%   Amber = {lo:.0f}-{hi:.0f}%   Red = below {lo:.0f}%")
         self._odds_label.setText("<br>".join(parts))
         self._odds_label.setToolTip("\n".join(tips))
         self._odds_label.adjustSize()
