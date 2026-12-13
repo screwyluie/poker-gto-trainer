@@ -89,7 +89,9 @@ function layout() {
   // Portrait: side seats pushed out and toward the top/bottom so the middle has room
   document.documentElement.style.setProperty("--board-card-w", cardW.toFixed(1) + "px");
   const seatOut = landscape ? 1.0 : 1.07;
-  S.geo = { W, H, cx: W / 2, cy: H / 2, rx: fw / 2, ry: fh / 2, cardW, landscape, seatOut, big };
+  S.geo = { W, H, cx: W / 2, cy: H / 2, rx: fw / 2, ry: fh / 2, cardW, landscape, seatOut, big,
+            font: Math.max(11, Math.min(14, base * 0.27)) * big };
+  S.layout = null;
   render();
 }
 
@@ -104,56 +106,6 @@ function seatPoint(seat) {
   // keep the seat on screen
   const m = g.cardW * 1.15;
   return { x: Math.max(m, Math.min(g.W - m, x)), y };
-}
-
-function boxOf(el, pad = 0) {
-  // An element's layout box in table coordinates (ignores animations/transforms).
-  // Seats and the middle block are centred on their left/top point.
-  if (!el || !el.offsetWidth) return null;
-  let x, y;
-  if (el.id === "center") { x = S.geo.cx; y = S.midY ?? S.geo.cy; }
-  else { x = parseFloat(el.style.left); y = parseFloat(el.style.top); }
-  const w = el.offsetWidth / 2, h = el.offsetHeight / 2;
-  return { l: x - w - pad, r: x + w + pad, t: y - h - pad, b: y + h + pad };
-}
-
-function betPoint(el, pt, chip, placed = []) {
-  // Put the chip next to its seat, toward the middle, where it overlaps nothing:
-  // not its own seat or cards, not another seat, and not the middle block.
-  const g = S.geo;
-  const cw = (chip && chip.offsetWidth) || g.cardW * 1.3, ch = (chip && chip.offsetHeight) || 18;
-  const own = boxOf(el, 4);
-  const others = Object.values(S.seatEls).filter((e) => e !== el).map((e) => boxOf(e, 3)).filter(Boolean);
-  const mid = boxOf($("center"), 9);
-  const blocked = [mid, ...others, ...placed].filter(Boolean);
-  const overlap = (x, y) => {
-    const c = { l: x - cw / 2, r: x + cw / 2, t: y - ch / 2, b: y + ch / 2 };
-    const area = (o) => Math.max(0, Math.min(c.r, o.r) - Math.max(c.l, o.l)) * Math.max(0, Math.min(c.b, o.b) - Math.max(c.t, o.t));
-    let a = (own ? area(own) * 4 : 0) + blocked.reduce((sum, o) => sum + area(o), 0);
-    if (c.l < 0 || c.t < 0 || c.r > g.W || c.b > g.H) a += 1e6;
-    return a;
-  };
-  const clear = (x, y) => overlap(x, y) === 0;
-  let best = null, bestA = Infinity;
-  const consider = (x, y) => { const a = overlap(x, y); if (a < bestA) { bestA = a; best = { x, y }; } };
-  const dx = g.cx - pt.x, dy = g.cy - pt.y, d = Math.hypot(dx, dy) || 1;
-  const ux0 = dx / d, uy0 = dy / d;
-  const dirs = [[ux0, uy0], [Math.sign(dx) || 1, 0], [0, Math.sign(dy) || 1],
-    [-uy0, ux0], [uy0, -ux0],                                  // sideways along the rail
-    [(ux0 - uy0) / Math.SQRT2, (uy0 + ux0) / Math.SQRT2], [(ux0 + uy0) / Math.SQRT2, (uy0 - ux0) / Math.SQRT2]];
-  let fallback = null;
-  for (const [ux, uy] of dirs) {
-    // the nearest distance along this direction that clears the seat itself
-    let t0 = 0;
-    while (t0 < d && own && (() => { const x = pt.x + ux * t0, y = pt.y + uy * t0;
-      return x - cw / 2 < own.r && x + cw / 2 > own.l && y - ch / 2 < own.b && y + ch / 2 > own.t; })()) t0 += 2;
-    if (!fallback) fallback = { x: pt.x + ux * t0, y: pt.y + uy * t0 };
-    for (let t = t0 + 8; t >= t0; t -= 2) {           // a little past the seat, else right at its edge
-      if (clear(pt.x + ux * t, pt.y + uy * t)) return { x: pt.x + ux * t, y: pt.y + uy * t };
-      consider(pt.x + ux * t, pt.y + uy * t);
-    }
-  }
-  return best || fallback || { x: pt.x, y: pt.y };     // nowhere fully clear: least overlap
 }
 
 function toward(p, f) {
@@ -293,6 +245,10 @@ function renderSeats() {
   for (const k of Object.keys(S.seatEls)) if (+k >= n) { S.seatEls[k].remove(); delete S.seatEls[k]; }
   const bets = new Set();
   const pending = [];
+  const L = computeLayout();
+  const mid = $("center");
+  mid.style.left = g.cx + "px"; mid.style.top = L.midY + "px";
+  S.midY = L.midY;
   for (const p of v.players) {
     let el = S.seatEls[p.seat];
     if (!el) {
@@ -303,7 +259,7 @@ function renderSeats() {
       table.appendChild(el);
       S.seatEls[p.seat] = el;
     }
-    const pt = seatPoint(p.seat);
+    const pt = L.seats[p.seat];
     el.style.left = pt.x + "px";
     el.style.top = pt.y + "px";
     el.classList.toggle("you", p.is_you);
@@ -327,88 +283,142 @@ function renderSeats() {
     renderSeatCards(el, p);
     if (p.bet > 0 && v.phase !== "runout") pending.push({ p, el, pt });
   }
-  // nudge seats so none overlap each other or the middle, and all stay on screen
-  const moved = relaxSeats(v.players.map((p) => S.seatEls[p.seat]));
-  for (const item of pending) item.pt = moved.get(item.el) || item.pt;
-  // chips go down once every seat is in place, so they can avoid all of them
-  const placed = [];                         // chips already put down (they avoid each other)
-  for (const { p, el, pt } of pending) {
+  for (const { p, pt } of pending) {
     bets.add(p.seat);
     let b = table.querySelector(`.bet[data-seat="${p.seat}"]:not([data-flying])`);
-    const fresh = !b;
-    if (fresh) {
+    const spot = L.chips[p.seat];
+    if (!b) {
       b = document.createElement("div");
       b.className = "bet";
       b.dataset.seat = p.seat;
       b.style.left = pt.x + "px"; b.style.top = pt.y + "px";
       table.appendChild(b);
+      requestAnimationFrame(() => { b.style.left = spot.x + "px"; b.style.top = spot.y + "px"; });
     }
     b.textContent = "$" + p.bet;
-    const bp = betPoint(el, pt, b, placed);   // measured after the amount is set
-    placed.push({ l: bp.x - b.offsetWidth / 2 - 4, r: bp.x + b.offsetWidth / 2 + 4,
-                  t: bp.y - b.offsetHeight / 2 - 3, b: bp.y + b.offsetHeight / 2 + 3 });
-    if (fresh) requestAnimationFrame(() => { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; });
-    else { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; }
   }
   table.querySelectorAll(".bet:not([data-flying])").forEach((b) => { if (!bets.has(+b.dataset.seat)) b.remove(); });
 }
 
-function relaxSeats(els) {
-  // Start from the ideal oval spots, then push apart anything that overlaps:
-  // seats vs seats, seats vs the middle block, and keep every seat on screen.
-  // The middle block may slide up/down a little when a seat can't move.
-  const g = S.geo, gap = 6;
-  const mid = $("center");
-  const C = { x: g.cx, y: g.cy, w: mid.offsetWidth / 2 + gap, h: mid.offsetHeight / 2 + gap, mid: true };
-  mid.style.top = g.cy + "px"; mid.style.left = g.cx + "px";
-  const yLim = Math.max(0, g.ry * 0.45);
-  const boxes = els.filter(Boolean).map((el) => ({ el, x: parseFloat(el.style.left), y: parseFloat(el.style.top),
-    w: el.offsetWidth / 2 + gap / 2, h: el.offsetHeight / 2 + gap / 2 }));
-  const clamp = (b) => {
-    if (b.mid) { b.y = Math.max(g.cy - yLim, Math.min(g.cy + yLim, b.y)); return; }
-    b.x = Math.max(b.w, Math.min(g.W - b.w, b.x));
-    b.y = Math.max(b.h, Math.min(g.H - b.h, b.y));
-  };
+/* ---- fixed layout ----------------------------------------------------------
+ * Seats, the middle block and every chip spot are worked out once per screen
+ * size / table size, from fixed full-size boxes (both cards, longest labels, a
+ * full board, a wide chip). Nothing moves because of what happens in a hand.
+ */
+
+function nominal(you) {
+  const g = S.geo, s = g.big, f = g.font;
+  const cw = g.cardW * (you ? (s > 1 ? 1.15 : 1.25) : 1);
+  const cardsW = 2 * cw + 3 * s, cardsH = cw * 1.4;
+  const plateW = Math.max(g.cardW * 1.9, f * 0.6 * 7) + 18 * s + 2;      // "$1,000" fits
+  const plateH = f * 1.2 * 2 + 6 * s + 2;
+  const actH = 11 * s * 1.45;                      // action label: short, may overhang a little
+  const w = Math.max(cardsW, plateW);
+  const h = cardsH + plateH + actH + 9 * s + (you ? 19 * s + 3 : 0);
+  return { w: w / 2, h: h / 2 };
+}
+
+function midNominal() {
+  const g = S.geo, s = g.big, f = g.font, bw = g.cardW;
+  const boardW = 5 * bw + 4 * bw * 0.08, boardH = bw * 1.4;
+  const streetsH = 10 * s * 1.25 + 4 * s + 2, potH = ((f + 2) * 1.25 + 6 * s + 2) * 1.8;
+  return { w: Math.max(boardW, bw * 6) / 2, h: (streetsH + potH + boardH + 12) / 2 };
+}
+
+// Phones held upright: fixed seat plans (x%, y% of the table area), clockwise
+// from you at the bottom. The middle block sits at MID_Y%.
+const PORTRAIT_SLOTS = {
+  6: [[50, 90], [14, 66], [14, 31], [50, 9], [86, 31], [86, 66]],
+  9: [[50, 90], [19, 76], [11, 53], [13, 28], [32, 8], [68, 8], [87, 28], [89, 53], [81, 76]],
+};
+const PORTRAIT_MID_Y = { 6: 48, 9: 45 };
+
+function computeLayout() {
+  const v = S.view, g = S.geo, n = v.players.length;
+  const key = [g.W, g.H, n, v.you.seat, g.big].join(":");
+  if (S.layout && S.layout.key === key) return S.layout;
+  const gap = 6;
+  const slots = !g.landscape && PORTRAIT_SLOTS[n];
+  const C = { x: g.cx, y: slots ? g.H * PORTRAIT_MID_Y[n] / 100 : g.cy, ...midNominal() };
+  C.w += gap; C.h += gap;
+  const yLim = g.ry * 0.45, midY0 = C.y;
+  const me = v.you.seat ?? 0;
+  const boxes = v.players.map((p) => {
+    const k = (p.seat - me + n) % n;
+    const pt = slots ? { x: g.W * slots[k][0] / 100, y: g.H * slots[k][1] / 100 } : seatPoint(p.seat);
+    const nb = nominal(p.seat === v.you.seat);
+    return { seat: p.seat, x: pt.x, y: pt.y, w: nb.w + gap / 2, h: nb.h + gap / 2 };
+  });
   const fitsX = (b, x) => x >= b.w - 0.5 && x <= g.W - b.w + 0.5;
   const fitsY = (b, y) => y >= b.h - 0.5 && y <= g.H - b.h + 0.5;
-  const pushSeats = (a, b) => {
-    // two seats: split the overlap along the shorter axis (or the one with room)
-    const px = a.w + b.w - Math.abs(a.x - b.x), py = a.h + b.h - Math.abs(a.y - b.y);
-    if (px <= 0 || py <= 0) return false;
-    const sx = a.x <= b.x ? -1 : 1, sy = a.y <= b.y ? -1 : 1;
-    const xRoom = fitsX(a, a.x + sx * px / 2) && fitsX(b, b.x - sx * px / 2);
-    const yRoom = fitsY(a, a.y + sy * py / 2) && fitsY(b, b.y - sy * py / 2);
-    if ((px <= py && xRoom) || !yRoom) { a.x += sx * px / 2; b.x -= sx * px / 2; }
-    else { a.y += sy * py / 2; b.y -= sy * py / 2; }
-    return true;
-  };
-  const pushFromMiddle = (b) => {
-    // a seat and the middle block: the seat moves sideways if it can,
-    // otherwise up/down, with the middle giving way a quarter of the distance
-    const px = C.w + b.w - Math.abs(b.x - C.x), py = C.h + b.h - Math.abs(b.y - C.y);
-    if (px <= 0 || py <= 0) return false;
-    const sx = b.x >= C.x ? 1 : -1, sy = b.y >= C.y ? 1 : -1;
-    if (px <= py && fitsX(b, b.x + sx * px)) b.x += sx * px;
-    else { b.y += sy * py * 0.75; C.y -= sy * py * 0.25; }
-    return true;
-  };
-  for (let it = 0; it < 120; it++) {
+  const clamp = (b) => { b.x = Math.max(b.w, Math.min(g.W - b.w, b.x)); b.y = Math.max(b.h, Math.min(g.H - b.h, b.y)); };
+  for (let it = 0; it < 150; it++) {
     let moved = false;
-    for (const b of boxes) moved = pushFromMiddle(b) || moved;
-    for (let i = 0; i < boxes.length; i++)
-      for (let j = i + 1; j < boxes.length; j++) moved = pushSeats(boxes[i], boxes[j]) || moved;
-    boxes.forEach(clamp); clamp(C);
+    for (const b of boxes) {                       // seat vs the middle block
+      const px = C.w + b.w - Math.abs(b.x - C.x), py = C.h + b.h - Math.abs(b.y - C.y);
+      if (px > 0 && py > 0) {
+        const sx = b.x >= C.x ? 1 : -1, sy = b.y >= C.y ? 1 : -1;
+        if (px <= py && fitsX(b, b.x + sx * px)) b.x += sx * px;
+        else { b.y += sy * py * 0.75; C.y -= sy * py * 0.25; }
+        moved = true;
+      }
+    }
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {   // seat vs seat
+      const a = boxes[i], b = boxes[j];
+      const px = a.w + b.w - Math.abs(a.x - b.x), py = a.h + b.h - Math.abs(a.y - b.y);
+      if (px <= 0 || py <= 0) continue;
+      const sx = a.x <= b.x ? -1 : 1, sy = a.y <= b.y ? -1 : 1;
+      const xRoom = fitsX(a, a.x + sx * px / 2) && fitsX(b, b.x - sx * px / 2);
+      const yRoom = fitsY(a, a.y + sy * py / 2) && fitsY(b, b.y - sy * py / 2);
+      if ((px <= py && xRoom) || !yRoom) { a.x += sx * px / 2; b.x -= sx * px / 2; }
+      else { a.y += sy * py / 2; b.y -= sy * py / 2; }
+      moved = true;
+    }
+    boxes.forEach(clamp);
+    C.y = Math.max(midY0 - yLim, Math.min(midY0 + yLim, C.y));
     if (!moved) break;
   }
-  mid.style.top = C.y + "px";
-  mid.style.left = C.x + "px";
-  S.midY = C.y;
-  const out = new Map();
-  for (const b of boxes) {
-    b.el.style.left = b.x + "px"; b.el.style.top = b.y + "px";
-    out.set(b.el, { x: b.x, y: b.y });
-  }
-  return out;
+  // chip spots: one fixed spot per seat, clear of every seat, the middle and each other
+  const s = g.big, f = g.font;
+  const cw = 14 * s + 6 + f * 0.62 * 6, ch = Math.max(14 * s, f * 1.2) + 4;
+  const rect = (b) => ({ l: b.x - b.w, r: b.x + b.w, t: b.y - b.h, b: b.y + b.h });
+  const mid = rect(C);
+  const seatRects = boxes.map(rect);
+  const placed = [];
+  const chips = {};
+  boxes.forEach((b, i) => {
+    const own = seatRects[i];
+    const blocked = [mid, ...seatRects.filter((_, j) => j !== i), ...placed];
+    const area = (x, y) => {
+      const c = { l: x - cw / 2, r: x + cw / 2, t: y - ch / 2, b: y + ch / 2 };
+      const ov = (o) => Math.max(0, Math.min(c.r, o.r) - Math.max(c.l, o.l)) * Math.max(0, Math.min(c.b, o.b) - Math.max(c.t, o.t));
+      let a = ov(own) * 4 + blocked.reduce((sum, o) => sum + ov(o), 0);
+      if (c.l < 0 || c.t < 0 || c.r > g.W || c.b > g.H) a += 1e6;
+      return a;
+    };
+    const dx = C.x - b.x, dy = C.y - b.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+    const dirs = [[ux, uy], [Math.sign(dx) || 1, 0], [0, Math.sign(dy) || 1], [-uy, ux], [uy, -ux],
+      [(ux - uy) / Math.SQRT2, (uy + ux) / Math.SQRT2], [(ux + uy) / Math.SQRT2, (uy - ux) / Math.SQRT2]];
+    let best = null, bestA = Infinity;
+    for (const [dxu, dyu] of dirs) {
+      // distance at which the chip just clears its own seat box along this direction
+      const tx = Math.abs(dxu) > 1e-6 ? (b.w + cw / 2) / Math.abs(dxu) : Infinity;
+      const ty = Math.abs(dyu) > 1e-6 ? (b.h + ch / 2) / Math.abs(dyu) : Infinity;
+      const t0 = Math.min(tx, ty);
+      for (const t of [t0 + 6, t0 + 3, t0, t0 + 12, t0 + 20]) {
+        const x = b.x + dxu * t, y = b.y + dyu * t, a = area(x, y);
+        if (a < bestA) { bestA = a; best = { x, y }; }
+        if (a === 0) break;
+      }
+      if (bestA === 0) break;
+    }
+    chips[b.seat] = best;
+    placed.push({ l: best.x - cw / 2 - 4, r: best.x + cw / 2 + 4, t: best.y - ch / 2 - 3, b: best.y + ch / 2 + 3 });
+  });
+  const seats = {};
+  for (const b of boxes) seats[b.seat] = { x: b.x, y: b.y };
+  S.layout = { key, seats, chips, midY: C.y };
+  return S.layout;
 }
 
 function renderSeatCards(el, p) {
