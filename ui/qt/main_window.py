@@ -4,7 +4,8 @@ import math
 
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                               QMenuBar, QMenu, QStatusBar, QLabel,
-                              QSizePolicy, QComboBox, QPushButton, QMessageBox)
+                              QSizePolicy, QComboBox, QPushButton, QMessageBox,
+                             QApplication)
 from PyQt6.QtCore import Qt, QRectF, QPointF, QTimer, QEasingCurve, QPropertyAnimation
 from PyQt6.QtGui import (QPainter, QColor, QBrush, QPen, QFont, QPainterPath,
                           QLinearGradient, QAction)
@@ -211,6 +212,13 @@ class MainWindow(QMainWindow):
         self._num_players = self._settings.get("num_players", 6)
         self._stack_bb = self._settings.get("stack_bb", 100)
         self.gto_hints_enabled = self._settings.get("gto_hints_enabled", True)
+
+        # Readable tooltips everywhere (light text on a dark box)
+        app = QApplication.instance()
+        if app is not None and "QToolTip" not in app.styleSheet():
+            app.setStyleSheet(app.styleSheet() + """
+                QToolTip { background-color: #1e293b; color: #f1f5f9; border: 1px solid #475569;
+                           border-radius: 4px; padding: 6px 10px; font-size: 12px; }""")
 
         self._client = GameClient(num_players=self._num_players,
                                    stack_bb=self._stack_bb)
@@ -718,14 +726,15 @@ class MainWindow(QMainWindow):
         self._client.set_hole_cam(on)
         if not on:
             for seat in self._table_surface.get_seats():
-                seat.set_odds(seat._odds_known, None)
+                seat.set_odds(seat._odds_known, None, seat._odds_players)
 
     def _on_odds_updated(self, info: dict):
         """Odds badges on the cards: the player's own view, plus hole cam if on."""
         known = info.get("known") or {}
         cam = info.get("cam") if self._hole_cam_btn.isChecked() else None
+        players = info.get("players", 2)
         for i, seat in enumerate(self._table_surface.get_seats()):
-            seat.set_odds(known.get(i), (cam or {}).get(i))
+            seat.set_odds(known.get(i), (cam or {}).get(i), players)
 
     def _on_rebuy_toggled(self, checked: bool):
         self._settings["rebuy_enabled"] = checked

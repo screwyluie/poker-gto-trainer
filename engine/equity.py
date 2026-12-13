@@ -6,23 +6,25 @@ exactly what someone holding only the known cards could work out.
 """
 import itertools
 import random
-import time
 
 from treys import Deck, Evaluator
 
 _EVAL = Evaluator()
 _FULL_DECK = Deck.GetFullDeck()
 EXACT_LIMIT = 1100      # enumerate every board when there are at most this many
-TIME_BUDGET = 0.35      # seconds for a sampled estimate
+EVAL_BUDGET = 36000     # hand evaluations for a sampled estimate (~0.5s)
 
 
-def equity(hands: dict, board: list, max_samples: int = 20000,
-           time_budget: float = TIME_BUDGET, rng=None) -> dict:
+def equity(hands: dict, board: list, samples: int | None = None) -> dict:
     """{seat: (win, tie)} as fractions 0..1 for every seat in `hands`.
 
     win: chance of winning the whole pot; tie: chance of splitting it.
+    Sampled estimates use a fixed number of samples and a seed taken from the
+    cards, so the same situation always gives the same numbers.
     """
-    rng = rng or random.Random()
+    seed = hash((tuple(sorted((s, h) for s, h in hands.items() if h)),
+                 tuple(s for s in sorted(hands) if not hands[s]), tuple(board)))
+    rng = random.Random(seed)
     seats = list(hands)
     if len(seats) < 2:
         return {s: (1.0, 0.0) for s in seats}
@@ -56,8 +58,8 @@ def equity(hands: dict, board: list, max_samples: int = 20000,
     else:
         n = 0
         need = missing + 2 * len(hidden)
-        deadline = time.perf_counter() + time_budget
-        while n < max_samples and (n < 500 or time.perf_counter() < deadline):
+        total = samples or max(4000, min(24000, EVAL_BUDGET // len(seats)))
+        while n < total:
             draw = rng.sample(deck, need)
             hole = dict(known)
             for i, s in enumerate(hidden):

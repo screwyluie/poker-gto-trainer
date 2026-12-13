@@ -499,22 +499,33 @@ class GameClient(QObject):
         self._odds_key = key
         self._odds_gen += 1
         gen = self._odds_gen
-        if not visible:
-            self.odds_updated.emit({"known": {}, "cam": None})
-            if not cam_hands:
-                return
+        cache = self.__dict__.setdefault("_odds_cache", {})
+        if len(cache) > 64:
+            cache.clear()
+        k_known = ("known", tuple(board), tuple(sorted(known_hands.items(), key=lambda kv: kv[0])))
+        k_cam = ("cam", tuple(board), tuple(sorted(cam_hands.items()))) if cam_hands else None
+
+        def result():
+            known = {s: v for s, v in cache.get(k_known, {}).items() if s in visible}
+            return {"known": known, "cam": cache.get(k_cam) if k_cam else None,
+                    "players": len(in_hand)}
+
+        todo = [] if (k_known in cache or not visible) else [("known", k_known, known_hands)]
+        if k_cam and k_cam not in cache:
+            todo.append(("cam", k_cam, cam_hands))
+        if not todo:
+            self.odds_updated.emit(result())
+            return
 
         def work():
             from engine.equity import equity
-            known = {}
-            if visible:
-                res = equity(known_hands, board)
-                known = {s: v for s, v in res.items() if s in visible}
-            cam = equity(cam_hands, board) if cam_hands and len(cam_hands) >= 2 else (
-                {s: (1.0, 0.0) for s in cam_hands} if cam_hands else None)
+            for _, k, hands in todo:
+                cache[k] = equity(hands, board) if len(hands) >= 2 else {s: (1.0, 0.0) for s in hands}
             if gen == self._odds_gen:
-                self.odds_updated.emit({"known": known, "cam": cam})
+                self.odds_updated.emit(result())
 
+        if k_known in cache or not visible:
+            self.odds_updated.emit(result())   # show what we already know right away
         threading.Thread(target=work, daemon=True).start()
 
     def _end_hand(self):
