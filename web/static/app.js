@@ -824,23 +824,38 @@ function drawChart(go) {
 }
 
 function confetti() {
-  const cv = $("confetti");
+  // Timed in seconds (not frames) so 60/120/144 Hz screens all get the same show:
+  // pieces keep raining for RAIN seconds, then the rest fall off the bottom.
+  const cv = $("confetti"), dpr = window.devicePixelRatio || 1;
+  cancelAnimationFrame(cv._raf);
   cv.style.display = "block";
-  const W = (cv.width = innerWidth), H = (cv.height = innerHeight), c = cv.getContext("2d");
-  const cols = ["#f1c40f", "#e74c3c", "#2ecc71", "#3498db", "#9b59b6", "#e67e22"];
-  const bits = Array.from({ length: 140 }, () => ({ x: Math.random() * W, y: -Math.random() * H, vy: 2 + Math.random() * 3,
-    vx: Math.random() * 2 - 1, r: Math.random() * 6, vr: Math.random() * .2 - .1, s: 5 + Math.random() * 6,
-    col: cols[Math.floor(Math.random() * cols.length)] }));
-  let frame = 0;
-  (function tick() {
+  const W = innerWidth, H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
+  const c = cv.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const RAIN = 5, cols = ["#f1c40f", "#e74c3c", "#2ecc71", "#3498db", "#9b59b6", "#e67e22"];
+  const n = Math.round(Math.min(260, Math.max(120, W * H / 6000)));
+  const piece = (top) => ({ x: Math.random() * W, y: top ? -10 - Math.random() * 40 : -Math.random() * H * 0.6,
+    vy: 140 + Math.random() * 160, vx: Math.random() * 80 - 40, r: Math.random() * 6, vr: Math.random() * 8 - 4,
+    sway: Math.random() * 6.28, s: 6 + Math.random() * 7, col: cols[Math.floor(Math.random() * cols.length)] });
+  const bits = Array.from({ length: n }, () => piece(false));
+  const t0 = performance.now();
+  let last = t0;
+  (function tick(now) {
+    const dt = Math.min(0.05, (now - last) / 1000), t = (now - t0) / 1000;
+    last = now;
     c.clearRect(0, 0, W, H);
+    let alive = 0;
     for (const b of bits) {
-      b.y += b.vy; b.x += b.vx; b.r += b.vr;
-      if (frame < 120 && b.y > H) b.y = -10;
-      c.save(); c.translate(b.x, b.y); c.rotate(b.r); c.fillStyle = b.col; c.fillRect(-b.s / 2, -b.s / 4, b.s, b.s / 2); c.restore();
+      b.y += b.vy * dt; b.x += (b.vx + Math.sin(t * 3 + b.sway) * 30) * dt; b.r += b.vr * dt;
+      if (b.y > H + 20) { if (t < RAIN) Object.assign(b, piece(true)); else continue; }
+      alive++;
+      c.save(); c.translate(b.x, b.y); c.rotate(b.r); c.fillStyle = b.col;
+      c.fillRect(-b.s / 2, -b.s / 4, b.s, b.s / 2); c.restore();
     }
-    if (++frame < 260) requestAnimationFrame(tick); else cv.style.display = "none";
-  })();
+    if (alive && t < RAIN + 6) cv._raf = requestAnimationFrame(tick);
+    else { c.clearRect(0, 0, W, H); cv.style.display = "none"; }
+  })(t0);
 }
 
 /* ------------------------------------------------------------------ misc */
