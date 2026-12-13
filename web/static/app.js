@@ -95,14 +95,17 @@ function seatPoint(seat) {
   return { x: g.cx + g.rx * 1.0 * Math.cos(a), y: g.cy + g.ry * 1.0 * Math.sin(a) };
 }
 
-function betPoint(el, pt) {
-  // From the seat toward the middle, just past the edge of the seat (cards included)
+function betPoint(el, pt, chip) {
+  // From the seat toward the middle, far enough that the whole chip (it's centred on
+  // this point) clears the seat box, cards included
   const g = S.geo;
   const dx = g.cx - pt.x, dy = g.cy - pt.y, d = Math.hypot(dx, dy) || 1;
   const ux = dx / d, uy = dy / d;
   const hw = el.offsetWidth / 2, hh = el.offsetHeight / 2;
   const exit = Math.min(Math.abs(ux) > 1e-3 ? hw / Math.abs(ux) : 1e9, Math.abs(uy) > 1e-3 ? hh / Math.abs(uy) : 1e9);
-  const t = Math.min(exit + g.cardW * 0.55, d * 0.78);
+  const cw = (chip && chip.offsetWidth) || g.cardW * 1.3, ch = (chip && chip.offsetHeight) || 18;
+  const pad = Math.abs(ux) * cw / 2 + Math.abs(uy) * ch / 2 + 14;
+  const t = Math.min(exit + pad, d * 0.8);
   return { x: pt.x + ux * t, y: pt.y + uy * t };
 }
 
@@ -277,16 +280,18 @@ function renderSeats() {
     if (p.bet > 0 && v.phase !== "runout") {
       bets.add(p.seat);
       let b = table.querySelector(`.bet[data-seat="${p.seat}"]:not([data-flying])`);
-      const bp = betPoint(el, pt);
-      if (!b) {
+      const fresh = !b;
+      if (fresh) {
         b = document.createElement("div");
         b.className = "bet";
         b.dataset.seat = p.seat;
         b.style.left = pt.x + "px"; b.style.top = pt.y + "px";
         table.appendChild(b);
-        requestAnimationFrame(() => { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; });
-      } else { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; }
+      }
       b.textContent = "$" + p.bet;
+      const bp = betPoint(el, pt, b);           // measured after the amount is set
+      if (fresh) requestAnimationFrame(() => { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; });
+      else { b.style.left = bp.x + "px"; b.style.top = bp.y + "px"; }
     }
   }
   table.querySelectorAll(".bet:not([data-flying])").forEach((b) => { if (!bets.has(+b.dataset.seat)) b.remove(); });
