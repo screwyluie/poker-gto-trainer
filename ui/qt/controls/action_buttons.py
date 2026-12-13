@@ -188,11 +188,10 @@ class ActionButtons(QWidget):
 
     def _raw_preset_amount(self, pct: float) -> int:
         """Preset raise-to total before clamping to the hero's stack."""
+        # Raise to = the current bet + a share of the pot after calling it.
+        # With no bet that's simply a share of the pot.
         to_call = max(self._current_bet - self._hero_bet, 0)
-        if to_call == 0:
-            amount = self._pot * pct
-        else:
-            amount = self._current_bet + pct * (self._pot + to_call)
+        amount = self._current_bet + pct * (self._pot + to_call)
         return int(round(amount))
 
     def action_fold(self):
@@ -264,6 +263,34 @@ class ActionButtons(QWidget):
             else:
                 self._btn_raise.setText(f"Raise to ${value}")
 
+    def _preset_tooltip(self, label: str, pct: float, pot: int) -> str:
+        """Explain how a preset's amount is worked out."""
+        def part(of: str) -> str:   # "1/3 of the $70 pot", "the $70 pot", "1.2x the $70 pot"
+            if pct == 1.0:
+                return f"the {of}"
+            if pct > 1.0:
+                return f"{label} the {of}"
+            return f"{label} of the {of}"
+
+        raw = self._raw_preset_amount(pct)
+        amount = self._preset_amount(pct)
+        to_call = max(self._current_bet - self._hero_bet, 0)
+        if raw >= self._max_raise:
+            return (f"This size would be ${raw} - more than you have.\n"
+                    f"Use All-In to bet your whole stack (${self._max_raise}).")
+        if self._current_bet == 0:
+            tip = f"Bet ${amount}\n= {part(f'${pot} pot')}"
+        else:
+            after_call = pot + to_call
+            extra = raw - self._current_bet
+            when = f" after your ${to_call} call" if to_call else ""
+            tip = (f"Raise to ${amount}\n"
+                   f"= the ${self._current_bet} bet + ${extra} more\n"
+                   f"(${extra} is {part(f'${after_call} pot')}{when})")
+        if amount > raw:
+            tip += f"\nRaised to the minimum allowed (${amount})."
+        return tip
+
     def _update_preset_labels(self, pot: int):
         """Update preset button labels with actual amounts."""
         for btn, (label, pct) in zip(self._preset_buttons, BET_PRESETS):
@@ -275,6 +302,7 @@ class ActionButtons(QWidget):
                 else:
                     btn.setText(f"{label}\n${self._preset_amount(pct)}")
                     btn.setEnabled(True)
+                btn.setToolTip(self._preset_tooltip(label, pct, pot))
             else:
                 btn.setEnabled(False)
 
