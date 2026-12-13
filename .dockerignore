@@ -1,0 +1,10 @@
+.git
+**/__pycache__
+**/*.pyc
+.pytest_cache
+build
+dist
+data/solver_postflop
+data/web
+data/saved_game.pkl
+*.patch

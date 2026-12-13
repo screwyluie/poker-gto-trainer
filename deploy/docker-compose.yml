@@ -1,0 +1,38 @@
+# Poker GTO Trainer - standalone compose file.
+#
+# Data lives in /vault-cache/container-stuff/poker-trainer/:
+#   data/             saved tables (written by the app)
+#   solver_postflop/  your pre-solved flops (BTN_BB, CO_BB, ...), read-only
+#
+# No ports are published: the only way in is through Nginx Proxy Manager on
+# the same Docker network, which checks the login. Keep it that way - the app
+# trusts the login NPM passes along.
+
+services:
+  poker-trainer:
+    image: poker-trainer:latest
+    container_name: poker-trainer
+    restart: unless-stopped
+    environment:
+      TRUST_PROXY_AUTH: "1"
+      SESSION_KEY: "CHANGE-ME-to-a-long-random-string"   # openssl rand -hex 32
+      LIVE_SOLVES: "1"          # live turn/river solves at once; others wait
+      SOLVER_THREADS: "11"      # Ryzen 5 5600: 12 threads, leave one free
+      TZ: America/Los_Angeles
+      # Public link to this exact code (AGPL: people using the site must be able
+      # to get the source). Shown in the page footer.
+      SOURCE_URL: "https://github.com/CHANGE-ME/poker-gto-trainer"
+    volumes:
+      - /vault-cache/container-stuff/poker-trainer/data:/data/web
+      - /vault-cache/container-stuff/poker-trainer/solver_postflop:/app/data/solver_postflop:ro
+    networks:
+      - proxy
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+networks:
+  proxy:
+    external: true
+    name: CHANGE-ME-npm-network     # the Docker network your NPM container is on

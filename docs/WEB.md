@@ -3,6 +3,8 @@
 The trainer runs as a web app: the server runs every table (engine, bots,
 hints, odds, TexasSolver) and the browser only draws the table.
 
+Deploying to a server: see `deploy/README.md`.
+
 ## Run it locally
 
 ```
@@ -62,8 +64,10 @@ Server to browser:
 
 | variable | default | |
 |---|---|---|
-| `PROXY_SECRET` | required | shared secret Nginx Proxy Manager sends as `X-Proxy-Secret` |
-| `SESSION_KEY` | `PROXY_SECRET` | signs the session cookie |
+| `TRUST_PROXY_AUTH` | off | `1`: take the user name from the proxy's Basic login (NPM access list with Pass Auth to Host). Only with no published ports |
+| `PROXY_SECRET` | | alternative: proxy sends `X-Remote-User` plus this secret in `X-Proxy-Secret` |
+| `SESSION_KEY` | required | signs the session cookie (`openssl rand -hex 32`) |
+| `SOURCE_URL` | | link to this code, shown in the page footer (AGPL) |
 | `DATA_DIR` | `data/web` | saved tables |
 | `TEXAS_SOLVER_DIR` | `~/TexasSolver` | live turn/river solving |
 | `LIVE_SOLVES` | `1` | live solves at once; others wait their turn |

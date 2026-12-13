@@ -24,6 +24,7 @@
 </div>
 <div id="acts"></div>
 <div id="table">connecting…</div>
+<footer id="sources" class="note" style="margin-top:16px"></footer>
 <script>
 let ws, view = null, turn = null, odds = null;
 function connect() {
@@ -68,6 +69,10 @@ function draw() {
   document.getElementById("table").textContent = lines.join("\n");
 }
 connect();
+fetch("/api/about").then(r => r.json()).then(d => {
+  document.getElementById("sources").innerHTML = "Source code: " + d.sources.map(
+    s => `<a style="color:#93c5fd" href="${s.url}" target="_blank" rel="noopener">${s.name}</a>`).join(" · ");
+});
 </script>
 </body>
 </html>
