@@ -228,11 +228,13 @@ class SeatWidget(QWidget):
     @staticmethod
     def _odds_color(win: float, tie: float, players: int) -> str:
         """Green = better than an even share of the pot, amber = about even, red = worse."""
-        fair = 1.0 / max(players, 2)
-        eq = win + tie / 2
-        if eq >= fair * 1.2:
+        # Judged on the win figure the badge shows (rounded the same way), so the
+        # color always agrees with the number and the ranges in the tooltip.
+        fair = 100.0 / max(players, 2)
+        pct = round(win * 100)
+        if pct > round(fair * 1.2):
             return "#2ecc71"
-        if eq <= fair * 0.8:
+        if pct < round(fair * 0.8):
             return "#ec7063"
         return "#f5b041"
 
@@ -262,7 +264,7 @@ class SeatWidget(QWidget):
             self._odds_label.hide()
             return
         lo, hi = fair * 0.8, fair * 1.2
-        tips.append(f"An even share with {players} in the hand is {fair:.0f}% (a tie counts as half).\n"
+        tips.append(f"An even share with {players} in the hand is {fair:.0f}%.\n"
                     f"Green = above {hi:.0f}%   Amber = {lo:.0f}-{hi:.0f}%   Red = below {lo:.0f}%")
         self._odds_label.setText("<br>".join(parts))
         self._odds_label.setToolTip("\n".join(tips))
