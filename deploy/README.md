@@ -4,52 +4,53 @@ Result: `https://poker.bluemedia.services`, behind an Nginx Proxy Manager
 login with one user per friend. The container has no published ports. NPM
 reaches it over NPM's Docker network, so the proxy login can't be bypassed.
 
-Folder on the server: `/vault-cache/container-stuff/poker-trainer/`
+On the server:
 
 | path | what |
 |---|---|
-| `src/` | the code (build context for the image) |
-| `data/` | saved tables (the app writes here) |
-| `solver_postflop/` | your pre-solved flops, mounted read-only |
+| `~/projects/poker-gto-trainer/` | the project: code, Dockerfile, `deploy/docker-compose.yml` |
+| `/vault-cache/container-stuff/poker-trainer/data/` | saved tables (the app writes here) |
+| `/vault-cache/container-stuff/poker-trainer/solver_postflop/` | your pre-solved flops, mounted read-only |
 
-## 1. Copy the code and solved flops to the server (from WSL)
+## 1. Copy the project and solved flops to the server (from WSL)
 
-Commit everything on `solver-hints` first: `git archive` only copies committed files.
+Check out `solver-hints` with everything committed, then:
 
 ```bash
 cd ~/poker-gto-trainer
 git checkout solver-hints
 SERVER=you@your-server            # however you ssh to the home server
-DEST=/vault-cache/container-stuff/poker-trainer
+VAULT=/vault-cache/container-stuff/poker-trainer
 
-ssh $SERVER "mkdir -p $DEST/src $DEST/data $DEST/solver_postflop && rm -rf $DEST/src/*"
-git archive solver-hints | ssh $SERVER "tar -x -C $DEST/src"
-rsync -a --info=progress2 data/solver_postflop/ $SERVER:$DEST/solver_postflop/
+rsync -a --delete --exclude data/solver_postflop --exclude data/web \
+      ./ $SERVER:projects/poker-gto-trainer/
+ssh $SERVER "mkdir -p $VAULT/data $VAULT/solver_postflop && sudo chown -R 1000:1000 $VAULT/data"
+rsync -a --info=progress2 data/solver_postflop/ $SERVER:$VAULT/solver_postflop/
 ```
 
-Later updates: re-run the `ssh ... rm -rf` and `git archive` lines, then step 2.
+Later updates: re-run the first `rsync` line, then step 3 with `--build`.
 The flops only need copying again when you solve new spots.
 
-## 2. Build the image (on the server)
+## 2. Fill in the compose file (on the server)
+
+Edit `~/projects/poker-gto-trainer/deploy/docker-compose.yml`:
+
+1. `SESSION_KEY`: paste the output of `openssl rand -hex 32`.
+2. `SOURCE_URL`: your public repo with this code.
+3. Network `name`: NPM's network, from
+   `docker inspect <npm-container> --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`
+
+## 3. Build and start
 
 ```bash
-DEST=/vault-cache/container-stuff/poker-trainer
-sudo chown -R 1000:1000 $DEST/data          # the app runs as uid 1000
-cd $DEST/src && docker build -t poker-trainer:latest .
+cd ~/projects/poker-gto-trainer/deploy
+docker compose up -d --build
+docker exec <npm-container> curl -s http://poker-trainer:8000/healthz    # {"ok":true}
 ```
 
 The first build compiles TexasSolver and takes a few minutes. Rebuilds reuse that layer.
-
-## 3. Start the container (Dockhand)
-
-1. Find NPM's network:
-   `docker inspect <npm-container> --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'`
-2. Make a session key: `openssl rand -hex 32`
-3. Create a stack from `deploy/docker-compose.yml` and fill in the three
-   `CHANGE-ME` values: `SESSION_KEY`, `SOURCE_URL` (your public repo with this
-   code) and the network name. Deploy.
-4. Check NPM can reach it:
-   `docker exec <npm-container> curl -s http://poker-trainer:8000/healthz` should print `{"ok":true}`.
+In Dockhand you can add the same compose file as a stack, but build from the
+command line, since the build needs the project folder next to it.
 
 ## 4. DNS
 

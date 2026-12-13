@@ -1,6 +1,9 @@
 # Poker GTO Trainer - standalone compose file.
 #
-# Data lives in /vault-cache/container-stuff/poker-trainer/:
+# Lives in the project (~/projects/poker-gto-trainer/deploy) and builds the
+# image from it:   docker compose up -d --build
+#
+# Container data lives in /vault-cache/container-stuff/poker-trainer/:
 #   data/             saved tables (written by the app)
 #   solver_postflop/  your pre-solved flops (BTN_BB, CO_BB, ...), read-only
 #
@@ -10,6 +13,8 @@
 
 services:
   poker-trainer:
+    build:
+      context: ..               # the project folder
     image: poker-trainer:latest
     container_name: poker-trainer
     restart: unless-stopped
