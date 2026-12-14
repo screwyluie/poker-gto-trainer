@@ -86,11 +86,38 @@ def expand_range(text):
 SRP_100BB_POT = 55
 SRP_100BB_STACK = 975
 
+def _chart_text(chart, part):
+    """A bot preflop chart's raise (part 0) or call (part 1) frequencies as range text."""
+    return ",".join(f"{h}:{v[part]:g}" for h, v in sorted(chart.items()) if v[part] > 0.001)
+
+
+def _bot_ranges(opener):
+    """Opener's range and the BB's calling range, taken from the bots' own charts,
+    so the solved spots match how the bots at the table actually play."""
+    from bot.preflop_ranges import OPEN, VS_RAISE, EARLY
+    group = "early" if opener in EARLY else "late"
+    return _chart_text(OPEN[opener], 0), _chart_text(VS_RAISE[("BB", group)], 1)
+
+
+UTG_OPEN, BB_CALL_VS_UTG = _bot_ranges("UTG")
+MP_OPEN, BB_CALL_VS_MP = _bot_ranges("MP")
+SB_OPEN, BB_CALL_VS_SB = _bot_ranges("SB")
+
+# Bots open to 2.5bb from every seat. With the SB folded that leaves 55 chips in the
+# pot; when the SB itself opens there's no dead blind: 25 + 25 = 50.
+SRP_SB_POT = 50
+SRP_SB_STACK = 975
+
 SPOTS = {
     # name: (ip_position, oop_position, range_ip, range_oop)
     "BTN_BB": ("BTN", "BB", BTN_OPEN, BB_CALL_VS_BTN),
     "CO_BB": ("CO", "BB", CO_OPEN, BB_CALL_VS_CO),
+    "MP_BB": ("MP", "BB", MP_OPEN, BB_CALL_VS_MP),
+    "UTG_BB": ("UTG", "BB", UTG_OPEN, BB_CALL_VS_UTG),
+    # Blind vs blind: the opener (SB) acts first after the flop, so the BB is IP
+    "SB_BB": ("BB", "SB", BB_CALL_VS_SB, SB_OPEN),
 }
+SPOT_POT = {"SB_BB": (SRP_SB_POT, SRP_SB_STACK)}   # others: (SRP_100BB_POT, SRP_100BB_STACK)
 
 # Flop gets two sizes (the decisions we store). At 100bb the stack-to-pot ratio
 # is ~18, so every raise size multiplies the tree; later streets therefore get a
@@ -204,10 +231,11 @@ def compact_tree(node, digits=3):
     return out
 
 
-def solve_flop(solver_dir, board, spot, out_path, pot=SRP_100BB_POT,
-               stack=SRP_100BB_STACK, **kw):
+def solve_flop(solver_dir, board, spot, out_path, pot=None, stack=None, **kw):
     """Solve one flop for a spot and save it as gzip JSON. Returns the output path."""
     ip_pos, oop_pos, range_ip, range_oop = SPOTS[spot]
+    dpot, dstack = SPOT_POT.get(spot, (SRP_100BB_POT, SRP_100BB_STACK))
+    pot, stack = pot or dpot, stack or dstack
     profile = kw.pop("profile", "fast")
     text = build_input(board, pot, stack, expand_range(range_ip),
                        expand_range(range_oop), "__OUT__", sizes=PROFILES[profile], **kw)

@@ -7,7 +7,7 @@
 #   solve_ctl.sh status   show state and the last progress lines
 #
 # Settings can be overridden with environment variables:
-#   SOLVER_DIR (default ~/TexasSolver), SPOTS (default BTN_BB,CO_BB),
+#   SOLVER_DIR (default ~/TexasSolver), SPOTS (default: every spot, finished ones are skipped),
 #   PYTHON (default: the "poker" conda env if present, else python3)
 
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,7 +15,8 @@ STATE="$PROJECT/data/solver_postflop"
 PIDFILE="$STATE/run.pid"
 LOG="$STATE/run.log"
 SOLVER_DIR="${SOLVER_DIR:-$HOME/TexasSolver}"
-SPOTS="${SPOTS:-BTN_BB,CO_BB}"
+# Batch 2 (SB, MP, UTG vs BB) after batch 1 (BTN, CO); finished flops are skipped
+SPOTS="${SPOTS:-BTN_BB,CO_BB,SB_BB,MP_BB,UTG_BB}"
 if [ -z "$PYTHON" ]; then
     for p in "$HOME/miniconda3/envs/poker/bin/python" "$HOME/anaconda3/envs/poker/bin/python"; do
         [ -x "$p" ] && PYTHON="$p" && break

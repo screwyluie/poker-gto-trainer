@@ -1,0 +1,102 @@
+"""Solved-spot lookup: which spot a hand maps to, and who is in position."""
+import gzip
+import json
+import os
+
+import pytest
+
+from solver.flops import canonicalize, flop_key, map_cards
+from solver.texas_solver import SPOTS, SPOT_POT, solve_flop
+from solver.live_solver import spot_weights
+from strategy.postflop_library import PostflopLibrary, SPOT_FOR_OPENER
+
+BOARD = ["Kh", "7c", "2s"]
+SB_SEAT, BB_SEAT, UTG_SEAT = 1, 2, 3
+
+
+def pre(seat, pos, t):
+    return {"street": "preflop", "seat": seat, "pos": pos, "type": t, "amount": 25,
+            "commit_after": 25, "facing": 25, "pot_before": 15}
+
+
+def flop(seat, pos, t, amount=0, pot=50):
+    return {"street": "flop", "seat": seat, "pos": pos, "type": t, "amount": amount,
+            "commit_after": amount, "facing": 0, "pot_before": pot}
+
+
+def write_spot(root, spot, combo_ip, combo_oop):
+    """A tiny solved flop: OOP checks or bets 18 at the root; IP faces the check."""
+    canon, perm = canonicalize(BOARD)
+    k_ip = "".join(map_cards(combo_ip, perm))
+    k_oop = "".join(map_cards(combo_oop, perm))
+    tree = {"p": 1, "a": ["CHECK", "BET 18"], "s": {k_oop: [0.25, 0.75]},
+            "c": {"CHECK": {"p": 0, "a": ["CHECK", "BET 33"], "s": {k_ip: [0.4, 0.6]}}}}
+    pot, stack = SPOT_POT.get(spot, (55, 975))
+    path = os.path.join(root, spot, flop_key(canon) + ".json.gz")
+    os.makedirs(os.path.dirname(path))
+    with gzip.open(path, "wt") as f:
+        json.dump({"meta": {"pot": pot, "stack": stack}, "tree": tree}, f)
+
+
+@pytest.fixture
+def lib(tmp_path):
+    write_spot(str(tmp_path), "SB_BB", combo_ip=["Qd", "Qc"], combo_oop=["As", "Kd"])
+    write_spot(str(tmp_path), "UTG_BB", combo_ip=["As", "Kd"], combo_oop=["Qd", "Qc"])
+    return PostflopLibrary(data_dir=str(tmp_path))
+
+
+def ask(lib, log, seat, cards):
+    return lib.lookup(log, seat, cards, BOARD, pot_now=50, current_bet=0,
+                      hero_stack=975, eff_stack_bb=97.5)
+
+
+def test_sb_opener_acts_first_out_of_position(lib):
+    log = [pre(SB_SEAT, "SB", "raise"), pre(BB_SEAT, "BB", "call")]
+    hint = ask(lib, log, SB_SEAT, ["As", "Kd"])
+    assert hint["strategy"] == {"check": 0.25, "bet 36%": 0.75}
+    assert "SB vs BB" in hint["source"]
+    assert ask(lib, log, BB_SEAT, ["Qd", "Qc"]) is None      # BB isn't first to act
+
+
+def test_bb_is_in_position_vs_sb(lib):
+    log = [pre(SB_SEAT, "SB", "raise"), pre(BB_SEAT, "BB", "call"), flop(SB_SEAT, "SB", "check")]
+    hint = ask(lib, log, BB_SEAT, ["Qd", "Qc"])
+    assert hint["strategy"]["check"] == 0.4
+    assert ask(lib, log, SB_SEAT, ["As", "Kd"]) is None
+
+
+def test_early_opener_is_in_position(lib):
+    log = [pre(UTG_SEAT, "UTG", "raise"), pre(BB_SEAT, "BB", "call")]
+    assert ask(lib, log, BB_SEAT, ["Qd", "Qc"])["strategy"] == {"check": 0.25, "bet 33%": 0.75}
+    log.append(flop(BB_SEAT, "BB", "check", pot=55))
+    assert ask(lib, log, UTG_SEAT, ["As", "Kd"])["strategy"]["check"] == 0.4
+
+
+def test_unsolved_spot_has_no_hint(lib):
+    log = [pre(4, "MP", "raise"), pre(BB_SEAT, "BB", "call")]
+    assert ask(lib, log, BB_SEAT, ["Qd", "Qc"]) is None      # MP flops not solved yet
+
+
+def test_every_opener_maps_to_a_defined_spot():
+    assert set(SPOT_FOR_OPENER.values()) <= set(SPOTS)
+    assert SPOT_FOR_OPENER["HJ"] == "MP_BB"                  # 9-max middle seats
+
+
+def test_ranges_follow_ip_oop_order():
+    w = spot_weights("SB_BB")
+    sb_open = w[1]                                           # OOP = SB opener
+    assert sb_open and w[0]
+    assert any(c[0] == "A" for c in sb_open)
+
+
+def test_solve_input_uses_spot_pot(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_run(solver_dir, text):
+        seen["text"] = text
+        return {"node_type": "action_node", "player": 1, "actions": []}, {}
+    monkeypatch.setattr("solver.texas_solver.run_solver", fake_run)
+    solve_flop("x", BOARD, "SB_BB", str(tmp_path / "a.json.gz"))
+    assert "set_pot 50\n" in seen["text"]
+    solve_flop("x", BOARD, "UTG_BB", str(tmp_path / "b.json.gz"))
+    assert "set_pot 55\n" in seen["text"]

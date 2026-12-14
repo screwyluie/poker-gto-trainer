@@ -1,7 +1,9 @@
 """Look up pre-solved TexasSolver flop strategies for the hero's current decision.
 
-Supported spots: 100bb single-raised pots where BTN or CO opened, everyone else
-folded, and the big blind called. Anything else returns None (panel shows
+Supported spots: 100bb single-raised pots where one player opened, everyone else
+folded, and the big blind called (BTN, CO, MP, UTG or SB opener; 9-max middle
+seats use the MP solves, like the bots' own charts). A spot is used once its
+flops have been solved. Anything else returns None (panel shows
 "No data").
 
 The game's bets rarely match the solved tree's sizes exactly, so each bet or
@@ -17,7 +19,11 @@ from functools import lru_cache
 from solver.flops import canonicalize, flop_key, map_cards
 
 DEFAULT_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "solver_postflop", "100bb", "srp")
-OPENERS = ("BTN", "CO")
+# Opener position -> solved spot. Positions the bots open with the MP chart
+# (UTG+1, LJ, HJ at 9-max) use the MP solves too.
+SPOT_FOR_OPENER = {"BTN": "BTN_BB", "CO": "CO_BB", "SB": "SB_BB", "UTG": "UTG_BB",
+                   "MP": "MP_BB", "UTG+1": "MP_BB", "LJ": "MP_BB", "HJ": "MP_BB"}
+OPENERS = tuple(SPOT_FOR_OPENER)
 # A game bet/raise more than this factor away from every solved size has no
 # good match in the tree (e.g. a 3x raise when only all-in was solved).
 MAX_SIZE_MISMATCH = math.log(2.5)
@@ -39,7 +45,7 @@ def _kind(action):
 
 
 def _detect_spot(log):
-    """Return (opener_seat, opener_pos, bb_seat) for a BTN/CO open + BB call, else None."""
+    """Return (opener_seat, opener_pos, bb_seat) for a single open + BB call, else None."""
     voluntary = [e for e in log if e["street"] == "preflop" and e["type"] != "fold"]
     if len(voluntary) != 2:
         return None
@@ -144,20 +150,23 @@ class PostflopLibrary:
             return None
 
         canon, perm = canonicalize(board[:3])
-        spot = f"{opener_pos}_BB"
+        spot = SPOT_FOR_OPENER[opener_pos]
         path = os.path.join(self.data_dir, spot, flop_key(canon) + ".json.gz")
         if not os.path.exists(path):
             return None
         data = _load(path)
 
-        def solver_id(seat):
-            return 0 if seat == opener_seat else 1  # 0 = IP (opener), 1 = OOP (BB)
+        from solver.texas_solver import SPOTS
+        opener_is_ip = SPOTS[spot][0] != "BB"    # SB opens out of position
+
+        def solver_id(seat):  # 0 = in position, 1 = out of position
+            return 0 if (seat == opener_seat) == opener_is_ip else 1
 
         streets = ["flop", "turn", "river"][:len(board) - 2]
         tree, meta = data["tree"], data["meta"]
         tree_pot, stack = float(meta["pot"]), float(meta["stack"])
         weights = None
-        source = f"TexasSolver · {opener_pos} vs BB SRP flop"
+        source = f"TexasSolver · {spot.replace('_', ' vs ')} SRP flop"
 
         for i, street in enumerate(streets):
             street_log = [e for e in log if e["street"] == street]
