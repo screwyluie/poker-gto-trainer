@@ -19,6 +19,20 @@ const S = {
 
 /* ------------------------------------------------------------------ socket */
 
+function pref(key, fallback) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; }
+}
+function savePref(key, val) {
+  try { localStorage.setItem(key, val); } catch { /* private mode etc. */ }
+}
+const CARD_STYLES = { classic: "Classic", band: "Color band" };
+function applyCardStyle() {
+  const st = pref("cardStyle", "classic");
+  document.body.classList.toggle("cards-band", st === "band");
+  return st;
+}
+applyCardStyle();
+
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws${location.search}`);
@@ -128,7 +142,9 @@ function setCard(el, code, faceUp) {
   if (code && el.dataset.code !== code) {
     const r = code[0] === "T" ? "10" : code[0], s = code[1];
     face.className = "face" + (s === "h" || s === "d" ? " red" : "");
-    face.innerHTML = `<div class="rank">${r}${SUITS[s]}</div><div class="suit-big">${SUITS[s]}</div><div></div>`;
+    // One rank + one suit; the card style (classic corner / color band) is pure CSS.
+    // \uFE0E keeps Safari from drawing the suit as an emoji.
+    face.innerHTML = `<div class="rank${r.length > 1 ? " ten" : ""}">${r}</div><div class="suit-big">${SUITS[s]}\uFE0E</div>`;
     el.dataset.code = code;
   }
   el.classList.toggle("down", !faceUp);
@@ -716,6 +732,7 @@ $("b-menu").onclick = () => {
   $("m-rebuy").textContent = `♻️ Rebuys: ${v.settings && v.settings.rebuy ? "on" : "off"}`;
   $("m-cam").textContent = `👁 Hole cam: ${v.you && v.you.hole_cam ? "on" : "off"}`;
   $("m-cam").style.display = v.hole_cam_allowed === false ? "none" : "";
+  $("m-cards").textContent = `🂡 Card style: ${CARD_STYLES[applyCardStyle()]}`;
   show("ov-menu");
 };
 $("b-menu-close").onclick = () => hide("ov-menu");
@@ -723,6 +740,10 @@ $("m-new").onclick = () => { hide("ov-menu"); openNewGame(); };
 $("m-rebuy").onclick = () => { send({ t: "rebuy", on: !(S.view.settings && S.view.settings.rebuy) }); hide("ov-menu"); };
 $("m-cam").onclick = () => { toggleCam(); hide("ov-menu"); };
 $("m-log").onclick = () => { hide("ov-menu"); openLog(); };
+$("m-cards").onclick = () => {
+  savePref("cardStyle", applyCardStyle() === "band" ? "classic" : "band");
+  $("m-cards").textContent = `🂡 Card style: ${CARD_STYLES[applyCardStyle()]}`;
+};
 $("b-log-close").onclick = () => hide("ov-log");
 
 function toggleCam() {

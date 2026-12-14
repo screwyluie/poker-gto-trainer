@@ -94,12 +94,21 @@ button:disabled { cursor: default; opacity: .45; }
 .card.down .inner { transform: rotateY(180deg); }
 .card .face, .card .back { position: absolute; inset: 0; border-radius: calc(var(--card-w) * .1);
   -webkit-backface-visibility: hidden; backface-visibility: hidden; }
-.card .face { background: #fdfdfd; color: #111; border: 1px solid #cbd5e1;
-  display: flex; flex-direction: column; justify-content: space-between; padding: 2px 3px;
-  box-shadow: 0 2px 4px rgba(0,0,0,.35); }
-.card .face.red { color: #d0021b; }
-.card .rank { font-weight: 800; font-size: calc(var(--card-w) * .36); line-height: 1; }
-.card .suit-big { font-size: calc(var(--card-w) * .52); line-height: 1; text-align: center; margin-top: -4px; }
+.card .face { --suit: #111; background: #fdfdfd; color: var(--suit); border: 1px solid #cbd5e1;
+  overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,.35); font-family: Arial, Helvetica, sans-serif; }
+.card .face.red { --suit: #d0021b; }
+/* Classic: big rank in the corner, one big suit filling the rest */
+.card .rank { position: absolute; left: calc(var(--card-w) * .07); top: calc(var(--card-w) * .06);
+  font-weight: 800; font-size: calc(var(--card-w) * .46); line-height: 1; }
+.card .rank.ten { font-size: calc(var(--card-w) * .43); letter-spacing: calc(var(--card-w) * -.06); }
+.card .suit-big { position: absolute; right: calc(var(--card-w) * .06); bottom: calc(var(--card-w) * .02);
+  font-size: calc(var(--card-w) * .66); line-height: 1; font-variant-emoji: text; }
+/* Color band (menu option): rank in white on a suit-colored top half, suit below */
+body.cards-band .card .rank { left: 0; right: 0; top: 0; height: 52%; background: var(--suit); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: calc(var(--card-w) * .52); }
+body.cards-band .card .rank.ten { font-size: calc(var(--card-w) * .44); }
+body.cards-band .card .suit-big { left: 0; right: 0; bottom: 0; height: 48%;
+  display: flex; align-items: center; justify-content: center; font-size: calc(var(--card-w) * .5); }
 .card .back { transform: rotateY(180deg); border: 2px solid #fff;
   background: repeating-linear-gradient(45deg, #1d4ed8 0 4px, #2563eb 4px 8px);
   box-shadow: 0 2px 4px rgba(0,0,0,.35); }
