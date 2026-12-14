@@ -194,3 +194,26 @@ def test_hole_cam_refused_with_other_people():
     assert t.set_hole_cam("ann", True) is False
     t.new_game([("ann", "Ann")])
     assert t.set_hole_cam("ann", True) is True
+
+
+def test_last_hand_decisions_stay_available_during_the_next_hand():
+    seen = []
+    orig = Harness.send
+
+    def send(self, user, msg):
+        if msg["t"] == "update" and msg["view"].get("phase") == "acting":
+            v = msg["view"]
+            seen.append((v["hand"], v["last_hand"] and v["last_hand"]["hand"],
+                         bool(v["last_hand"] and v["last_hand"]["decisions"])))
+        orig(self, user, msg)
+    Harness.send = send
+    try:
+        run([("ann", "Ann")], lambda L: ("check", None) if L["check"] else ("call", None), hands=4)
+    finally:
+        Harness.send = orig
+    assert seen
+    for hand, last, has_decisions in seen:
+        if hand == 1:
+            assert last is None                  # nothing finished yet
+        else:
+            assert last == hand - 1 and has_decisions

@@ -180,6 +180,7 @@ class PokerTable:
         self.stats = {u: PersonStats() for u, _ in people}
         self.opponents = OpponentModel()
         self.last_result = None
+        self.prev_result = None
         self._phase = "between"
         self._board_shown = None
         self._loader.warmup(num_players=n, stack_depth=f"{self.settings.stack_bb}bb")
@@ -218,6 +219,8 @@ class PokerTable:
             return False
         self.hand_decisions = []
         self.action_log = []
+        if self.last_result:
+            self.prev_result = self.last_result     # menu's "last hand" during the next one
         self.last_result = None
         self._revealed = set()
         self._board_shown = None
@@ -522,6 +525,12 @@ class PokerTable:
                 out[p.seat] = [card_str(c) for c in p.hand]
         return out
 
+    def _last_hand(self) -> dict | None:
+        """Most recent finished hand's decisions: this one once it ends, else the previous."""
+        r = self.last_result if self._phase in ("between", "idle") else None
+        r = r or getattr(self, "prev_result", None)     # tables saved before this existed
+        return {"hand": r["hand"], "decisions": r.get("decisions", [])} if r else None
+
     def view_for(self, user: str | None) -> dict:
         """Everything one person's browser needs to draw the table."""
         if not self.engine:
@@ -567,6 +576,7 @@ class PokerTable:
             "big_blind": state.bb_amount,
             "players": players,
             "result": self.last_result if self._phase in ("between", "idle") else None,
+            "last_hand": self._last_hand(),
             "game_over": self.game_over_for(user) if user else None,
             "hole_cam_allowed": len(self.people()) <= 1,
             "you": {"seat": mine, "hole_cam": user in self.hole_cam},

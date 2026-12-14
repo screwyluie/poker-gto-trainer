@@ -756,10 +756,10 @@ function toggleCam() {
 $("b-cam").onclick = toggleCam;
 
 function openLog() {
-  const r = S.view && S.view.result;
+  const r = S.view && S.view.last_hand;
   const box = $("log");
-  if (!r || !r.decisions || !r.decisions.length) { box.innerHTML = '<div class="nodata">No finished hand yet.</div>'; show("ov-log"); return; }
-  let street = "", html = "";
+  if (!r || !r.decisions || !r.decisions.length) { box.innerHTML = '<div class="nodata">No hands finished yet.</div>'; show("ov-log"); return; }
+  let street = "", html = `<div class="log-street">Hand #${esc(String(r.hand))}</div>`;
   for (const d of r.decisions) {
     if (d.street !== street) { street = d.street; html += `<div class="log-street">${esc(street)}</div>`; }
     const who = d.is_bot ? `${esc(d.name)} <span style="color:var(--muted)">${esc(d.hand || "")}</span>` : "You";
