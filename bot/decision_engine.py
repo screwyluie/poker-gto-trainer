@@ -68,6 +68,13 @@ class DecisionEngine:
         """Make a decision. Returns (action, source) where source is lookup/closest/fallback."""
         query = build_query(state, player, position_name)
 
+        # Facing a preflop all-in: decide on equity vs the shover's likely range
+        if query.street == "preflop":
+            action = self._vs_shove(query, state, player, available)
+            if action is not None:
+                self._record("push_fold")
+                return action, "push_fold"
+
         # Level 0: pre-solved TexasSolver flop strategy, when the game provides one
         if self.solver_lookup is not None and query.street in ("flop", "turn", "river"):
             try:
@@ -92,6 +99,17 @@ class DecisionEngine:
 
         # Level 3: Fallback rules
         return self._do_fallback(query, state, player, available)
+
+    def _vs_shove(self, query, state: GameState, player: Player, available: list[Action]):
+        """Call/fold against a preflop all-in (None if this isn't that spot)."""
+        advice = facing_shove_advice(state, player, query.hand_name, getattr(self, "opponent_model", None))
+        if advice is None:
+            return None
+        by_type = {a.type: a for a in available}
+        label = sample_action(advice, deterministic=self.deterministic)
+        if label == "call":
+            return by_type.get(ActionType.CALL) or by_type.get(ActionType.ALL_IN) or by_type.get(ActionType.CHECK)
+        return by_type.get(ActionType.FOLD) or by_type.get(ActionType.CHECK)
 
     def _solver_action(self, advice: dict, state: GameState, player: Player,
                        available: list[Action]) -> Action | None:
@@ -298,3 +316,46 @@ class DecisionEngine:
 
         scored.sort(key=lambda x: -x[0])
         return [s for _, s in scored[:5]]
+
+
+def facing_shove_advice(state, player, hand_name: str, model=None, detail: bool = False):
+    """{"call": p, "fold": q} when `player` faces a preflop all-in, else None.
+
+    Shared by the bots and the GTO hint, so both give the same answer.
+    """
+    from bot.push_fold import call_vs_shove, shove_width
+    seat = getattr(state, "last_raiser_seat", None)
+    if seat is None or seat == player.seat:
+        return None
+    shover = state.get_player_at_seat(seat)
+    if not shover or not shover.is_all_in:
+        return None
+    to_call = player.to_call_amount(state.current_bet)
+    if to_call <= 0:
+        return None
+    bb = state.bb_amount or 1
+    commit = shover.current_bet
+    eff_bb = min(commit, player.stack + player.current_bet) / bb
+    # a re-shove if someone had already raised before the all-in
+    raises = [p for p in state.players if p.seat != seat and p.current_bet > bb]
+    pos = state.position_name(seat) if hasattr(state, "position_name") else ""
+    base = shove_width(pos, eff_bb, reshove=bool(raises))
+    observed = model.shove_pct(seat, base) if model else None
+    width = shove_width(pos, eff_bb, reshove=bool(raises), observed_pct=observed)
+    behind = callers = 0
+    for p in state.players:
+        if p.seat in (seat, player.seat) or not p.is_active or not p.hand:
+            continue
+        if p.current_bet >= state.current_bet or p.is_all_in:
+            callers += 1                       # already put the shove in
+        elif not p.is_all_in:
+            behind += 1                        # still to act
+    pot = state.pot
+    advice = call_vs_shove(hand_name, pot, to_call, width, players_behind=behind, callers=callers)
+    if not detail:
+        return advice
+    from bot.push_fold import equity_vs_width
+    return advice, {"width": width, "equity": equity_vs_width(hand_name, width),
+                    "need": to_call / (pot + to_call), "shover": shover.name, "eff_bb": eff_bb,
+                    "behind": behind, "callers": callers}
+

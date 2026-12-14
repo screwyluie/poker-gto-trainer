@@ -27,6 +27,7 @@ from engine.deck import card_str
 from engine.table import Table
 from models.action import Action, ActionType
 
+from bot.push_fold import OpponentModel
 from web.core import hints
 
 # Pacing (seconds). The browser animates in step with these.
@@ -77,6 +78,7 @@ class PokerTable:
         self.action_log: list[dict] = []
         self.last_result: dict | None = None
         self.hole_cam: set[str] = set()
+        self.opponents = OpponentModel()          # how often each seat shoves (bots adapt)
         self._send = send or (lambda user, msg: None)
         self._live_factory = live_solver_factory
         self.on_hand_end = None          # callback(table), e.g. to save it
@@ -111,6 +113,7 @@ class PokerTable:
 
     def __setstate__(self, d):
         self.__dict__.update(d)
+        self.__dict__.setdefault("opponents", OpponentModel())   # saved before shove tracking
         self._send = lambda user, msg: None
         self._live_factory = None
         self.on_hand_end = None
@@ -175,6 +178,7 @@ class PokerTable:
         self.game_over = None
         self.history = [[p.stack for p in self.engine.state.players]]
         self.stats = {u: PersonStats() for u, _ in people}
+        self.opponents = OpponentModel()
         self.last_result = None
         self._phase = "between"
         self._board_shown = None
@@ -191,6 +195,7 @@ class PokerTable:
                 p = self.engine.state.get_player_at_seat(seat)
                 bot = GTOBot(p, loader=self._loader)
                 bot.engine.solver_lookup = lambda state, player: self._postflop_hint(player)
+                bot.engine.opponent_model = self.opponents
                 self._bots[seat] = bot
 
     def set_rebuy(self, on: bool):
@@ -218,6 +223,7 @@ class PokerTable:
         self._board_shown = None
         self._odds_sent = {}
         state = self.engine.start_hand()
+        self.opponents.new_hand([p.seat for p in state.seated_players()])
         if self._live:
             self._live.cancel_except(state.hand_number)
         self._start_stacks = [p.stack + p.total_bet for p in state.players]
@@ -313,6 +319,10 @@ class PokerTable:
         self._record_decision(seat, action, source)
         board_before = len(state.community_cards)
         street_before = state.round
+        if street_before == "preflop" and action.type == ActionType.ALL_IN:
+            mover = state.get_player_at_seat(seat)
+            if mover.current_bet + mover.stack > state.current_bet:     # a shove, not just a call
+                self.opponents.saw_preflop_shove(seat)
         event = {"type": "action", "seat": seat, "action": action.type.value,
                  "amount": action.amount or 0}
         state = self.engine.process_action(action)
@@ -588,7 +598,8 @@ class PokerTable:
     # ---- hints -----------------------------------------------------------
 
     def _hint(self, player, available) -> dict | None:
-        return hints.gto_hint(self.engine, player, available, self._postflop_hint)
+        return hints.gto_hint(self.engine, player, available, self._postflop_hint,
+                              getattr(self, "opponents", None))
 
     def _postflop_hint(self, player):
         if self._library is None:

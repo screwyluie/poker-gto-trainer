@@ -14,7 +14,7 @@ _LABELS = {"open_raise": "open", "vs_raise": "vs raise", "vs_3bet": "vs 3-bet",
            "4bet": "vs 4-bet", "allin": "vs all-in"}
 
 
-def gto_hint(engine, player, available, postflop_hint) -> dict | None:
+def gto_hint(engine, player, available, postflop_hint, model=None) -> dict | None:
     if not available:
         return None
     try:
@@ -24,6 +24,19 @@ def gto_hint(engine, player, available, postflop_hint) -> dict | None:
         query = build_query(state, player, engine.get_position_name(player.seat))
         if query.street != "preflop":
             return postflop_hint(player)
+        from bot.decision_engine import facing_shove_advice
+        shove = facing_shove_advice(state, player, query.hand_name, model, detail=True)
+        if shove:
+            advice, info = shove
+            strategy = {a: f for a, f in advice.items() if f > 0}
+            return {
+                "strategy": strategy,
+                "recommended_action": max(strategy, key=strategy.get),
+                "hand_name": query.hand_name,
+                "source": (f"Push/fold: {info['equity'] * 100:.0f}% equity vs {info['shover']}'s "
+                           f"~{info['width']:.0f}% shoving range; need {info['need'] * 100:.0f}%"
+                           + (f" (+ margin for {info['behind']} still to act)" if info["behind"] else "")),
+            }
         raiser = raiser_position(state) if query.scenario != "open_raise" else ""
         strategy = preflop_strategy(query.hand_name, query.position, query.scenario, raiser)
         strategy = {a: f for a, f in strategy.items() if f > 0}
