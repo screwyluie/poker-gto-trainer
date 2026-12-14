@@ -1,5 +1,5 @@
 /* Poker GTO Trainer - web table. Works from phone portrait to desktop. */
-:root {
+:root { color-scheme: dark;
   --s: 1;                  /* 1.25 on big screens: everything on the table is drawn larger */
   --bg: #111827;
   --panel: #1b2333;
