@@ -24,7 +24,19 @@ def gto_hint(engine, player, available, postflop_hint, model=None) -> dict | Non
         query = build_query(state, player, engine.get_position_name(player.seat))
         if query.street != "preflop":
             return postflop_hint(player)
-        from bot.decision_engine import facing_shove_advice
+        from bot.decision_engine import facing_shove_advice, short_stack_advice
+        short = short_stack_advice(state, player, query.hand_name,
+                                   engine.get_position_name(player.seat), detail=True)
+        if short and not facing_shove_advice(state, player, query.hand_name, model):
+            advice, info = short
+            strategy = {("all-in" if a == "all_in" else a): f for a, f in advice.items() if f > 0}
+            if info["kind"] == "open":
+                why = f"Push/fold at {info['eff_bb']:.0f}bb: shove the top ~{info['width']:.0f}% from here"
+            else:
+                why = (f"{info['eff_bb']:.0f}bb vs {info['opener']}'s open (~{info['opener_width']:.0f}% range): "
+                       "re-shove or fold, don't flat")
+            return {"strategy": strategy, "recommended_action": max(strategy, key=strategy.get),
+                    "hand_name": query.hand_name, "source": why}
         shove = facing_shove_advice(state, player, query.hand_name, model, detail=True)
         if shove:
             advice, info = shove

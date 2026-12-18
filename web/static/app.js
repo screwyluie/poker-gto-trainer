@@ -168,6 +168,8 @@ function animate(e, prev, view) {
     setTimeout(() => { S.dealing = false; render(); }, e.order.length * 2 * 120 + 400);
   } else if (e.type === "street" && prev && prev.started) {
     betsToPot();
+  } else if (e.type === "level_up") {
+    toast(`Blinds up: ${e.sb}/${e.bb} (level ${e.level})`, true);
   } else if (e.type === "hand_end") {
     betsToPot();
   } else if (e.type === "allin_reveal") {
@@ -217,8 +219,18 @@ function setStatus(text, you = false) {
   el.classList.toggle("you", you);
 }
 
+function renderBlinds() {
+  const b = S.view && S.view.started && S.view.blinds, el = $("blinds");
+  if (!b) { el.innerHTML = ""; return; }
+  const cur = `<b>${b.sb}/${b.bb}</b>`;
+  if (b.next_in == null) { el.innerHTML = `Blinds ${cur}`; el.title = "Blinds"; return; }
+  el.innerHTML = `<span class="lv">Lv ${b.level} · </span>${cur}<span class="nx"> · next in </span><span class="up"> ↑</span>${b.next_in}`;
+  el.title = `Level ${b.level}: blinds ${b.sb}/${b.bb}. Next level (${b.next[0]}/${b.next[1]}) in ${b.next_in} hand${b.next_in === 1 ? "" : "s"}`;
+}
+
 function renderStatus() {
   const v = S.view;
+  renderBlinds();
   if (!v.started) return setStatus("No game yet");
   if (S.turn) return setStatus("Your turn", true);
   if (v.phase === "runout") return setStatus("All-in — running it out");
@@ -706,9 +718,16 @@ function openNewGame(first = false) {
   pickSeg("opt-players", s.num_players || 6);
   pickSeg("opt-stack", s.stack_bb || 100);
   pickSeg("opt-rebuy", s.rebuy ? 1 : 0);
+  pickSeg("opt-blinds", Math.max(0, BLIND_SPEEDS.indexOf(s.blind_speed || "fixed")));
+  blindsNote();
   $("b-new-cancel").style.display = first ? "none" : "";
   show("ov-new");
 }
+
+const BLIND_SPEEDS = ["fixed", "slow", "normal", "turbo"];
+const BLIND_NOTES = ["Blinds stay at 5/10 all game", "Blinds go up every 3 orbits of the button",
+  "Blinds go up every 2 orbits of the button", "Blinds go up every orbit of the button"];
+function blindsNote() { $("blinds-note").textContent = BLIND_NOTES[segVal("opt-blinds") || 0]; }
 
 function pickSeg(id, val) {
   for (const b of $(id).children) b.classList.toggle("sel", +b.dataset.v === +val);
@@ -717,11 +736,14 @@ function segVal(id) {
   const b = $(id).querySelector(".sel");
   return b ? +b.dataset.v : null;
 }
-for (const id of ["opt-players", "opt-stack", "opt-rebuy"]) {
-  $(id).addEventListener("click", (e) => { if (e.target.dataset.v) pickSeg(id, e.target.dataset.v); });
+for (const id of ["opt-players", "opt-stack", "opt-rebuy", "opt-blinds"]) {
+  $(id).addEventListener("click", (e) => {
+    if (e.target.dataset.v) { pickSeg(id, e.target.dataset.v); if (id === "opt-blinds") blindsNote(); }
+  });
 }
 $("b-new-go").onclick = () => {
-  send({ t: "new_game", players: segVal("opt-players"), stack_bb: segVal("opt-stack"), rebuy: !!segVal("opt-rebuy") });
+  send({ t: "new_game", players: segVal("opt-players"), stack_bb: segVal("opt-stack"), rebuy: !!segVal("opt-rebuy"),
+         blind_speed: BLIND_SPEEDS[segVal("opt-blinds") || 0] });
   S.overShownFor = null;
   hide("ov-new"); hide("ov-over");
 };
@@ -881,10 +903,11 @@ function confetti() {
 
 /* ------------------------------------------------------------------ misc */
 
-function toast(text) {
+function toast(text, info = false) {
   const t = $("toast");
   t.textContent = text; t.style.display = "block";
-  clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 2500);
+  t.classList.toggle("info", info);              // gold notice instead of the red error style
+  clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), info ? 3500 : 2500);
 }
 
 document.addEventListener("keydown", (e) => {

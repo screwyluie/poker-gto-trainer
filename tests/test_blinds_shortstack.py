@@ -1,0 +1,96 @@
+"""Blind levels (by orbit) and short-stack push/fold play."""
+import asyncio
+import random
+
+from bot.push_fold import open_shove_advice, reshove_advice
+from engine.table import Table
+from web.core.table import PokerTable, Settings, level_blinds
+import web.core.table as wt
+from tests.test_web_table import Harness, run, fast  # noqa: F401  (autouse: no pauses)
+
+
+def test_blind_schedule():
+    got = [level_blinds(i) for i in range(10)]
+    assert got == [(5, 10), (10, 20), (20, 40), (25, 50), (50, 100), (100, 200), (200, 400),
+                   (250, 500), (500, 1000), (1000, 2000)]
+
+
+def _views_by_hand(speed, players=6, hands=14, rebuy=True):
+    seen = {}
+    orig = Harness.send
+
+    def send(self, user, msg):
+        if msg["t"] == "update" and msg["view"].get("phase") == "acting":
+            v = msg["view"]
+            seen.setdefault(v["hand"], (v["blinds"], v["big_blind"]))
+        orig(self, user, msg)
+    Harness.send = send
+    try:
+        run([("ann", "Ann")], lambda L: ("fold", None) if L["fold"] else ("check", None),
+            settings=Settings(num_players=players, rebuy=rebuy, blind_speed=speed), hands=hands)
+    finally:
+        Harness.send = orig
+    return seen
+
+
+def test_turbo_goes_up_every_orbit():
+    seen = _views_by_hand("turbo", hands=14)
+    # 6 players, nobody busts at 100bb folding/checking: one level per 6 hands
+    assert seen[1][0]["bb"] == 10 and seen[6][0]["bb"] == 10
+    assert seen[7][0]["bb"] == 20 and seen[7][0]["level"] == 2 and seen[7][1] == 20
+    assert seen[13][0]["bb"] == 40
+    assert seen[1][0]["next_in"] == 5 and seen[6][0]["next_in"] == 1   # counts down to the change
+    assert seen[2][0]["next"] == (10, 20)
+
+
+def test_fixed_blinds_never_move():
+    seen = _views_by_hand("fixed", hands=14)
+    assert {b["bb"] for b, _ in seen.values()} == {10}
+    assert all(b["next_in"] is None for b, _ in seen.values())
+
+
+def test_rebuy_gets_starting_stack_after_blinds_rise():
+    t = Table(num_players=6, stack_bb=100)
+    t.set_blinds(50, 100)
+    t.state.players[2].stack = 0
+    t.update_eliminations()
+    assert t.state.players[2].stack == 1000                     # 100bb at the starting 5/10
+
+
+def test_open_shove_ranges():
+    assert open_shove_advice("AA", "UTG", 10)["all_in"] == 1
+    assert open_shove_advice("72o", "UTG", 10)["all_in"] == 0
+    assert open_shove_advice("K9o", "SB", 10)["all_in"] == 1     # wide from the SB
+    assert open_shove_advice("AA", "UTG", 40) is None           # deep: charts, not push/fold
+
+
+def test_reshove_vs_open():
+    # BB with 15bb vs a BTN 2.5bb open: pot 40, our shove adds 140, BTN needs 125 to call
+    assert reshove_advice("A9o", "BTN", 40, 140, 125, 10)["all_in"] == 1
+    assert reshove_advice("72o", "BTN", 40, 140, 125, 10)["all_in"] == 0
+    assert reshove_advice("KJo", "UTG", 40, 140, 125, 10)["all_in"] < 0.5  # UTG opens tight
+
+
+def test_bots_shove_or_fold_when_short():
+    from bot.gto_bot import GTOBot
+    from strategy.loader import StrategyLoader
+    random.seed(3)
+    loader = StrategyLoader(cache_size=50)
+    t = Table(num_players=6, stack_bb=10)
+    bots = {p.seat: GTOBot(p, loader=loader) for p in t.state.players}
+    kinds = set()
+    for _ in range(60):
+        for p in t.state.players:
+            p.stack, p.is_eliminated = 100, False
+        st = t.start_hand()
+        while st.round == "preflop" and not st.is_hand_over:
+            cur = st.get_player_at_seat(st.current_seat)
+            av = t.get_available_actions()
+            if not cur or not av:
+                break
+            first_in = st.current_bet <= st.bb_amount and t.get_position_name(cur.seat) != "BB"
+            a = bots[cur.seat].decide(st, av, t.get_position_name(cur.seat))
+            if first_in:
+                kinds.add(a.type.value)
+            st = t.process_action(a)
+    assert kinds <= {"fold", "all_in"} and "all_in" in kinds    # no min-raises at 10bb

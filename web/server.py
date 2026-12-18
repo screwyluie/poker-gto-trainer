@@ -44,7 +44,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from web.core.table import PokerTable, Settings
+from web.core.table import BLIND_SPEEDS, PokerTable, Settings
 
 log = logging.getLogger("poker.web")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -292,11 +292,13 @@ async def _handle(user: str, table: PokerTable, ws: WebSocket, msg: dict):
     if t == "new_game":
         n = int(msg.get("players", table.settings.num_players))
         stack = int(msg.get("stack_bb", table.settings.stack_bb))
-        if n not in (6, 9) or stack not in (20, 40, 60, 100, 150, 200, 250):
+        speed = str(msg.get("blind_speed", "fixed"))
+        if n not in (6, 9) or stack not in (20, 40, 60, 100, 150, 200, 250) or speed not in BLIND_SPEEDS:
             err = "Unsupported table settings"
         else:
             table.new_game([(user, _display_name(user))],
-                           Settings(num_players=n, stack_bb=stack, rebuy=bool(msg.get("rebuy", False))))
+                           Settings(num_players=n, stack_bb=stack, rebuy=bool(msg.get("rebuy", False)),
+                                    blind_speed=speed))
             table.next_hand()
             hub.save(table)
     elif t == "next_hand":

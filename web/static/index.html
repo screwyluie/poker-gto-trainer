@@ -16,6 +16,7 @@
   <header id="topbar">
     <span id="conn" title="Connection"></span>
     <span class="title">♠ Poker Trainer</span>
+    <span class="blinds" id="blinds" title="Blinds"></span>
     <span class="status" id="status">Connecting…</span>
     <button class="tb-btn" id="b-cam" title="Hole cam: every player's real odds (O)">👁 Cam</button>
     <button class="tb-btn" id="b-hints" title="Show/hide GTO hints (H)">H</button>
@@ -67,6 +68,9 @@
       <button data-v="100" class="sel">100bb</button><button data-v="150">150bb</button>
       <button data-v="200">200bb</button><button data-v="250">250bb</button>
     </div>
+    <label>Blinds</label>
+    <div class="seg" id="opt-blinds"><button data-v="0" class="sel">Fixed</button><button data-v="1">Slow</button><button data-v="2">Normal</button><button data-v="3">Turbo</button></div>
+    <div class="hint-line" id="blinds-note"></div>
     <label>Busted players</label>
     <div class="seg" id="opt-rebuy"><button data-v="0" class="sel">Out (last one standing wins)</button><button data-v="1">Rebuy</button></div>
     <div class="buttons"><button class="secondary" id="b-new-cancel">Cancel</button><button class="primary" id="b-new-go">Deal</button></div>

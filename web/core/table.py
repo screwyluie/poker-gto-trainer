@@ -17,6 +17,7 @@ nothing below assumes there is only one person:
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -55,6 +56,17 @@ class Settings:
     num_players: int = 6
     stack_bb: int = 100
     rebuy: bool = False
+    blind_speed: str = "fixed"       # fixed / slow / normal / turbo (see BLIND_SPEEDS)
+
+
+# Orbits per blind level (an orbit = the button going once around the players left)
+BLIND_SPEEDS = {"fixed": 0, "slow": 3, "normal": 2, "turbo": 1}
+
+
+def level_blinds(level: int) -> tuple[int, int]:
+    """Level 0 = 5/10, then 10/20, 20/40, 25/50, 50/100, 100/200, 200/400, 250/500, ..."""
+    bb = (10, 20, 40, 50)[level % 4] * 10 ** (level // 4)
+    return bb // 2, bb
 
 
 @dataclass
@@ -179,6 +191,8 @@ class PokerTable:
         self.history = [[p.stack for p in self.engine.state.players]]
         self.stats = {u: PersonStats() for u, _ in people}
         self.opponents = OpponentModel()
+        self.blind_level = 0
+        self.orbits = 0.0                       # orbits played at the current level
         self.last_result = None
         self.prev_result = None
         self._phase = "between"
@@ -225,7 +239,11 @@ class PokerTable:
         self._revealed = set()
         self._board_shown = None
         self._odds_sent = {}
+        level_up = self._maybe_level_up()
         state = self.engine.start_hand()
+        self.orbits = getattr(self, "orbits", 0.0) + 1 / max(1, len(state.seated_players()))
+        if level_up:
+            self._push_all(events=[{"type": "level_up", **self._blinds_view()}])
         self.opponents.new_hand([p.seat for p in state.seated_players()])
         if self._live:
             self._live.cancel_except(state.hand_number)
@@ -525,6 +543,29 @@ class PokerTable:
                 out[p.seat] = [card_str(c) for c in p.hand]
         return out
 
+    def _orbits_per_level(self) -> int:
+        return BLIND_SPEEDS.get(getattr(self.settings, "blind_speed", "fixed"), 0)
+
+    def _maybe_level_up(self) -> bool:
+        """Raise the blinds once the current level's orbits are played (before a deal)."""
+        per = self._orbits_per_level()
+        if not per or getattr(self, "orbits", 0.0) < per - 1e-9:
+            return False
+        self.blind_level = getattr(self, "blind_level", 0) + 1
+        self.orbits = 0.0
+        self.engine.set_blinds(*level_blinds(self.blind_level))
+        return True
+
+    def _blinds_view(self) -> dict:
+        per = self._orbits_per_level()
+        sb, bb = self.engine.sb_amount, self.engine.bb_amount
+        out = {"level": getattr(self, "blind_level", 0) + 1, "sb": sb, "bb": bb, "next_in": None}
+        if per:
+            left = len(self.engine.players_left()) or 1
+            out["next_in"] = max(1, math.ceil((per - getattr(self, "orbits", 0.0)) * left - 1e-9))
+            out["next"] = level_blinds(getattr(self, "blind_level", 0) + 1)
+        return out
+
     def _last_hand(self) -> dict | None:
         """Most recent finished hand's decisions: this one once it ends, else the previous."""
         r = self.last_result if self._phase in ("between", "idle") else None
@@ -534,7 +575,7 @@ class PokerTable:
     def view_for(self, user: str | None) -> dict:
         """Everything one person's browser needs to draw the table."""
         if not self.engine:
-            return {"table": self.id, "started": False, "settings": self.settings.__dict__,
+            return {"table": self.id, "started": False, "settings": {"blind_speed": "fixed", **self.settings.__dict__},
                     "you": {"seat": self.person_seat(user) if user else None}}
         state = self.engine.state
         mine = self.person_seat(user) if user else None
@@ -562,7 +603,7 @@ class PokerTable:
         view = {
             "table": self.id,
             "started": True,
-            "settings": self.settings.__dict__,
+            "settings": {"blind_speed": "fixed", **self.settings.__dict__},
             "phase": self._phase,
             "hand": state.hand_number,
             "round": self._shown_round(),
@@ -574,6 +615,7 @@ class PokerTable:
             "sb": state.sb_seat,
             "bb": state.bb_seat,
             "big_blind": state.bb_amount,
+            "blinds": self._blinds_view(),
             "players": players,
             "result": self.last_result if self._phase in ("between", "idle") else None,
             "last_hand": self._last_hand(),

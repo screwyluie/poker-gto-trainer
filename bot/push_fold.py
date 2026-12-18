@@ -108,3 +108,77 @@ class OpponentModel:
             return None
         k = self.PRIOR_HANDS
         return 100.0 * (self.shoves.get(seat, 0) + base / 100.0 * k) / (h + k)
+
+
+# ---------------------------------------------------------------- short stacks
+# At 100bb the bots play from their preflop charts. Once the effective stack gets
+# short, min-raising and flat-calling just bleed chips, so they switch to the
+# standard short-stack game:
+#   * first in with <= OPEN_SHOVE_BB: shove the top N% of hands for the position
+#     and stack depth (push/fold), otherwise fold
+#   * facing a single open with <= RESHOVE_BB: re-shove when it's +EV (fold
+#     equity + equity when called), otherwise fold; never flat
+# Facing an all-in is handled by call_vs_shove above.
+
+OPEN_SHOVE_BB = 15
+RESHOVE_BB = 20
+
+
+@lru_cache(maxsize=1)
+def _rank_pct():
+    """hand class -> (start%, end%) of its slice of all 1326 combos, strongest first."""
+    out, cum = {}, 0.0
+    for h in _table()["order"]:
+        n = 6 if len(h) == 2 else 4 if h[2] == "s" else 12
+        out[h] = (cum, cum + 100 * n / 1326)
+        cum += 100 * n / 1326
+    return out
+
+
+def in_top(hand: str, width: float) -> float:
+    """How much of this hand class falls inside the top `width`% (0..1)."""
+    lo, hi = _rank_pct().get(hand, (100.0, 100.0))
+    if width >= hi:
+        return 1.0
+    if width <= lo:
+        return 0.0
+    return (width - lo) / (hi - lo)
+
+
+def open_shove_advice(hand: str, position: str, eff_bb: float) -> dict | None:
+    """{"all_in": p, "fold": 1-p} first in with a short stack, else None."""
+    if eff_bb > OPEN_SHOVE_BB:
+        return None
+    p = in_top(hand, shove_width(position, eff_bb))
+    return {"all_in": round(p, 3), "fold": round(1 - p, 3)}
+
+
+@lru_cache(maxsize=32)
+def open_width(position: str) -> float:
+    """% of hands the bots open-raise from a position (their own chart)."""
+    from bot.preflop_ranges import OPEN
+    chart = OPEN.get(position, OPEN["MP"])
+    n = lambda h: 6 if len(h) == 2 else 4 if h[2] == "s" else 12
+    return 100 * sum(v[0] * n(h) for h, v in chart.items()) / 1326
+
+
+def reshove_advice(hand: str, opener_pos: str, pot: int, add: int, opener_add: int,
+                   bb: int, behind: int = 0, callers: int = 0) -> dict:
+    """{"all_in": p, "fold": 1-p} facing one open raise with a short stack.
+
+    pot: chips in the middle now; add: chips we'd put in by shoving;
+    opener_add: chips the opener needs to call it.
+    """
+    wo = open_width(opener_pos)
+    # Openers call a re-shove with roughly the top half of their range (more when
+    # it's cheap for them), anyone behind can wake up, a caller has to fold too.
+    call_frac = min(0.9, 0.5 + 0.25 * max(0.0, 1 - opener_add / (8 * bb)))
+    wc = max(3.0, wo * call_frac)
+    fold_eq = (1 - call_frac) * (0.95 ** behind) * (0.5 ** callers)
+    eq = equity_vs_width(hand, wc)
+    ev = fold_eq * pot + (1 - fold_eq) * (eq * (pot + add + opener_add) - add)
+    # Busting ends the game, so marginal stack-off spots aren't worth it:
+    # ask for a small edge before risking the stack.
+    ev -= 0.3 * bb + 0.02 * add
+    p = max(0.0, min(1.0, 0.5 + ev / (1.0 * bb)))       # mixes within ±0.5bb of the line
+    return {"all_in": round(p, 3), "fold": round(1 - p, 3)}

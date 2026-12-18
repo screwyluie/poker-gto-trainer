@@ -35,6 +35,10 @@ button:disabled { cursor: default; opacity: .45; }
 #topbar .title { font-weight: 800; letter-spacing: .3px; white-space: nowrap; }
 #topbar .status { flex: 1; text-align: center; font-size: 13px; color: var(--muted); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
+#topbar .blinds { font-size: 12px; color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
+#topbar .blinds b { color: #e8edf5; font-weight: 700; }
+#topbar .blinds .up { display: none; }
+.hint-line { font-size: 12px; color: var(--muted); margin: -2px 0 6px; min-height: 15px; }
 #topbar .status.you { color: var(--gold); font-weight: 700; }
 .tb-btn { background: var(--panel-2); padding: 6px 10px; font-size: 13px; white-space: nowrap; }
 .tb-btn.on { background: var(--purple); color: #fff; }
@@ -236,9 +240,12 @@ body.cards-band .card .suit-big { left: 0; right: 0; bottom: 0; height: 48%;
 #chart { width: 100%; height: 220px; display: block; background: #141a26; border-radius: 8px; }
 #toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: #7f1d1d; color: #fff;
   padding: 8px 14px; border-radius: 8px; z-index: 200; font-size: 14px; display: none; }
+#toast.info { background: #f1c40f; color: #1a1300; font-weight: 700; }
 #confetti { position: fixed; inset: 0; pointer-events: none; z-index: 150; }
 
 @media (max-width: 600px) {
+  #topbar .blinds .lv, #topbar .blinds .nx { display: none; }
+  #topbar .blinds .up { display: inline; }
   #topbar .title { display: none; }
   #result { display: none; }          /* the top bar already shows the result */
   #actions button { padding: 12px 2px; font-size: 14px; }

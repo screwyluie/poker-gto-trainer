@@ -19,6 +19,7 @@ class Table:
         self.bb_amount = bb
         self.num_players = num_players
         self.stack_bb = stack_bb
+        self.start_stack = stack_bb * bb      # rebuys get this even after the blinds go up
         self.rebuy_enabled = rebuy_enabled  # off: busted players are out of the game
         self.hero_seat = hero_seat
         self.deck = Deck()
@@ -109,12 +110,17 @@ class Table:
 
         return self.state
 
+    def set_blinds(self, sb: int, bb: int):
+        """New blind level; takes effect from the next hand dealt."""
+        self.sb_amount, self.bb_amount = sb, bb
+        self.state.sb_amount, self.state.bb_amount = sb, bb
+
     def update_eliminations(self):
         """Busted players rebuy, or with rebuys off, are marked out of the game."""
         for p in self.state.players:
             if p.stack <= 0:
                 if self.rebuy_enabled:
-                    p.stack = getattr(self, "stack_bb", 100) * self.bb_amount
+                    p.stack = getattr(self, "start_stack", None) or getattr(self, "stack_bb", 100) * self.bb_amount
                     p.is_eliminated = False
                 else:
                     p.is_eliminated = True

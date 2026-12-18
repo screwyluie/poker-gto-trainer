@@ -71,6 +71,8 @@ class DecisionEngine:
         # Facing a preflop all-in: decide on equity vs the shover's likely range
         if query.street == "preflop":
             action = self._vs_shove(query, state, player, available)
+            if action is None:
+                action = self._short_stack(query, state, player, available, position_name)
             if action is not None:
                 self._record("push_fold")
                 return action, "push_fold"
@@ -110,6 +112,21 @@ class DecisionEngine:
         if label == "call":
             return by_type.get(ActionType.CALL) or by_type.get(ActionType.ALL_IN) or by_type.get(ActionType.CHECK)
         return by_type.get(ActionType.FOLD) or by_type.get(ActionType.CHECK)
+
+    def _short_stack(self, query, state: GameState, player: Player, available: list[Action],
+                     position_name: str):
+        """Push/fold play once the effective stack is short (None if not that spot)."""
+        advice = short_stack_advice(state, player, query.hand_name, position_name)
+        if advice is None:
+            return None
+        by_type = {a.type: a for a in available}
+        if sample_action(advice, deterministic=self.deterministic) == "all_in":
+            shove = by_type.get(ActionType.ALL_IN)
+            if shove is None:
+                raises = [a for a in available if a.type == ActionType.RAISE]
+                shove = max(raises, key=lambda a: a.amount or 0) if raises else by_type.get(ActionType.CALL)
+            return shove
+        return by_type.get(ActionType.CHECK) or by_type.get(ActionType.FOLD)
 
     def _solver_action(self, advice: dict, state: GameState, player: Player,
                        available: list[Action]) -> Action | None:
@@ -358,4 +375,51 @@ def facing_shove_advice(state, player, hand_name: str, model=None, detail: bool 
     return advice, {"width": width, "equity": equity_vs_width(hand_name, width),
                     "need": to_call / (pot + to_call), "shover": shover.name, "eff_bb": eff_bb,
                     "behind": behind, "callers": callers}
+
+
+def short_stack_advice(state, player, hand_name: str, position: str, detail: bool = False):
+    """Push/fold advice preflop with a short effective stack, else None.
+
+    {"all_in": p, "fold": q}; with detail=True also returns a dict explaining it.
+    Shared by the bots and the GTO hint.
+    """
+    from bot.push_fold import (OPEN_SHOVE_BB, RESHOVE_BB, open_shove_advice, reshove_advice,
+                               shove_width, open_width)
+    bb = state.bb_amount or 1
+    mine = player.stack + player.current_bet
+    others = [p for p in state.players if p.seat != player.seat and p.is_active and p.hand]
+    if not others or player.stack <= 0:
+        return None
+    eff_bb = min(mine, max(p.stack + p.current_bet for p in others)) / bb
+    if eff_bb > RESHOVE_BB:
+        return None
+    raisers = [p for p in others if p.current_bet > bb]
+    info = {"eff_bb": eff_bb}
+    if not raisers:
+        if position == "BB" or state.current_bet > bb:
+            return None
+        advice = open_shove_advice(hand_name, position, eff_bb)
+        info.update(kind="open", width=shove_width(position, eff_bb) if advice else None)
+    elif len(raisers) == 1 and not raisers[0].is_all_in and player.current_bet <= bb:
+        opener = raisers[0]
+        opener_pos = state.position_name(opener.seat) if hasattr(state, "position_name") else ""
+        callers = sum(1 for p in others if p is not opener and p.current_bet == state.current_bet)
+        behind = sum(1 for p in others if p is not opener and p.current_bet < state.current_bet
+                     and not p.is_all_in and _acts_after(state, player.seat, p.seat))
+        opener_add = max(0, min(opener.stack + opener.current_bet, mine) - opener.current_bet)
+        advice = reshove_advice(hand_name, opener_pos, state.pot, player.stack, opener_add, bb,
+                                behind=behind, callers=callers)
+        info.update(kind="reshove", opener=opener.name, opener_width=open_width(opener_pos))
+    else:
+        return None
+    if advice is None:
+        return None
+    return (advice, info) if detail else advice
+
+
+def _acts_after(state, me: int, seat: int) -> bool:
+    """True if `seat` still acts after `me` this preflop round (blinds count as behind)."""
+    n = len(state.players)
+    order = [(state.current_seat + i) % n for i in range(n)]
+    return order.index(seat) > order.index(me) if me in order and seat in order else False
 
