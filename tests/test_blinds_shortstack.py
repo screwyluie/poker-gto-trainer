@@ -94,3 +94,19 @@ def test_bots_shove_or_fold_when_short():
                 kinds.add(a.type.value)
             st = t.process_action(a)
     assert kinds <= {"fold", "all_in"} and "all_in" in kinds    # no min-raises at 10bb
+
+
+def test_heads_up_button_shoves_wide():
+    assert open_shove_advice("J4o", "BTN/SB", 6, players=2)["all_in"] == 1
+    assert open_shove_advice("J4o", "BTN", 6)["all_in"] == 0        # 6-handed: too loose
+
+
+def test_small_raise_mixed_in_at_12_to_20bb():
+    assert open_shove_advice("AA", "BTN", 16)["raise"] == 1          # strongest raise small
+    assert open_shove_advice("A7o", "BTN", 16)["all_in"] == 1        # the rest shove
+    assert open_shove_advice("AA", "BTN", 10)["raise"] == 0          # pure push/fold below 12bb
+
+
+def test_no_bust_margin_when_covering_the_opener():
+    args = ("Q9o", "CO", 40, 140, 125, 10)
+    assert reshove_advice(*args, can_bust=False)["all_in"] >= reshove_advice(*args)["all_in"]

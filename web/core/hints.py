@@ -29,9 +29,11 @@ def gto_hint(engine, player, available, postflop_hint, model=None) -> dict | Non
                                    engine.get_position_name(player.seat), detail=True)
         if short and not facing_shove_advice(state, player, query.hand_name, model):
             advice, info = short
-            strategy = {("all-in" if a == "all_in" else a): f for a, f in advice.items() if f > 0}
+            names = {"all_in": "all-in", "raise": "raise to 2bb"}
+            strategy = {names.get(a, a): f for a, f in advice.items() if f > 0}
             if info["kind"] == "open":
-                why = f"Push/fold at {info['eff_bb']:.0f}bb: shove the top ~{info['width']:.0f}% from here"
+                why = (f"Push/fold at {info['eff_bb']:.0f}bb: play the top ~{info['width']:.0f}% from here"
+                       + (" (strongest raise small, the rest shove)" if info["eff_bb"] > 12 else ", all-in or fold"))
             else:
                 why = (f"{info['eff_bb']:.0f}bb vs {info['opener']}'s open (~{info['opener_width']:.0f}% range): "
                        "re-shove or fold, don't flat")

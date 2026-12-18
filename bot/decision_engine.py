@@ -120,7 +120,16 @@ class DecisionEngine:
         if advice is None:
             return None
         by_type = {a.type: a for a in available}
-        if sample_action(advice, deterministic=self.deterministic) == "all_in":
+        label = sample_action({k: v for k, v in advice.items() if v > 0}, deterministic=self.deterministic)
+        if label == "raise":
+            from bot.push_fold import SMALL_RAISE_BB
+            raises = [a for a in available if a.type == ActionType.RAISE]
+            if raises:
+                target = max(min(a.amount for a in raises), SMALL_RAISE_BB * state.bb_amount)
+                if target < player.stack + player.current_bet:
+                    return Action(ActionType.RAISE, target)
+            label = "all_in"
+        if label == "all_in":
             shove = by_type.get(ActionType.ALL_IN)
             if shove is None:
                 raises = [a for a in available if a.type == ActionType.RAISE]
@@ -356,9 +365,10 @@ def facing_shove_advice(state, player, hand_name: str, model=None, detail: bool 
     # a re-shove if someone had already raised before the all-in
     raises = [p for p in state.players if p.seat != seat and p.current_bet > bb]
     pos = state.position_name(seat) if hasattr(state, "position_name") else ""
-    base = shove_width(pos, eff_bb, reshove=bool(raises))
+    players = len(state.seated_players()) if hasattr(state, "seated_players") else 6
+    base = shove_width(pos, eff_bb, reshove=bool(raises), players=players)
     observed = model.shove_pct(seat, base) if model else None
-    width = shove_width(pos, eff_bb, reshove=bool(raises), observed_pct=observed)
+    width = shove_width(pos, eff_bb, reshove=bool(raises), observed_pct=observed, players=players)
     behind = callers = 0
     for p in state.players:
         if p.seat in (seat, player.seat) or not p.is_active or not p.hand:
@@ -394,12 +404,13 @@ def short_stack_advice(state, player, hand_name: str, position: str, detail: boo
     if eff_bb > RESHOVE_BB:
         return None
     raisers = [p for p in others if p.current_bet > bb]
-    info = {"eff_bb": eff_bb}
+    players = len(state.seated_players()) if hasattr(state, "seated_players") else 6
+    info = {"eff_bb": eff_bb, "bb": bb}
     if not raisers:
         if position == "BB" or state.current_bet > bb:
             return None
-        advice = open_shove_advice(hand_name, position, eff_bb)
-        info.update(kind="open", width=shove_width(position, eff_bb) if advice else None)
+        advice = open_shove_advice(hand_name, position, eff_bb, players)
+        info.update(kind="open", width=shove_width(position, eff_bb, players=players) if advice else None)
     elif len(raisers) == 1 and not raisers[0].is_all_in and player.current_bet <= bb:
         opener = raisers[0]
         opener_pos = state.position_name(opener.seat) if hasattr(state, "position_name") else ""
@@ -408,8 +419,9 @@ def short_stack_advice(state, player, hand_name: str, position: str, detail: boo
                      and not p.is_all_in and _acts_after(state, player.seat, p.seat))
         opener_add = max(0, min(opener.stack + opener.current_bet, mine) - opener.current_bet)
         advice = reshove_advice(hand_name, opener_pos, state.pot, player.stack, opener_add, bb,
-                                behind=behind, callers=callers)
-        info.update(kind="reshove", opener=opener.name, opener_width=open_width(opener_pos))
+                                behind=behind, callers=callers, players=players,
+                                can_bust=mine <= opener.stack + opener.current_bet)
+        info.update(kind="reshove", opener=opener.name, opener_width=open_width(opener_pos, players))
     else:
         return None
     if advice is None:

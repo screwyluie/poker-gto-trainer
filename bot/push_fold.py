@@ -23,14 +23,17 @@ _DATA = os.path.join(os.path.dirname(__file__), "data", "shove_equity.json")
 
 # Open-shove range widths (% of hands) by position and effective stack (bb).
 # Roughly the chip-EV push/fold widths for a 6-handed table.
-_STACK_BUCKETS = [8, 12, 17, 25, 40]          # upper bounds; above 40bb -> last column
+_STACK_BUCKETS = [5, 8, 12, 17, 25, 40]       # upper bounds; above 40bb -> last column
 _OPEN_SHOVE = {
-    "early": [22, 15, 11, 8, 5, 4],
-    "middle": [27, 18, 13, 10, 6, 4],
-    "CO": [38, 25, 18, 14, 8, 4],
-    "BTN": [50, 35, 27, 20, 12, 5],
-    "SB": [65, 50, 42, 33, 20, 6],
+    "early": [30, 22, 15, 11, 8, 5, 4],
+    "middle": [35, 27, 18, 13, 10, 6, 4],
+    "CO": [48, 38, 25, 18, 14, 8, 4],
+    "BTN": [62, 50, 35, 27, 20, 12, 5],
+    "SB": [78, 65, 50, 42, 33, 20, 6],
 }
+# Heads-up the button (= small blind) shoves far wider: roughly the Nash push range
+_HU_STACK_BUCKETS = [3, 5, 8, 12, 17, 25, 40]
+_HU_SHOVE = [100, 92, 80, 64, 52, 42, 28, 10]
 _POS_GROUP = {"UTG": "early", "UTG+1": "early", "MP": "middle", "MP1": "middle", "MP2": "middle",
               "LJ": "middle", "HJ": "middle", "CO": "CO", "BTN": "BTN", "SB": "SB", "BTN/SB": "SB",
               "BB": "SB"}
@@ -43,10 +46,13 @@ def _table():
 
 
 def shove_width(position: str, eff_bb: float, reshove: bool = False,
-                observed_pct: float | None = None) -> float:
-    """Estimated % of hands the shover does this with."""
-    col = bisect.bisect_left(_STACK_BUCKETS, eff_bb)
-    width = _OPEN_SHOVE[_POS_GROUP.get(position, "middle")][col]
+                observed_pct: float | None = None, players: int = 6) -> float:
+    """Estimated % of hands the shover does this with (`players` = dealt in)."""
+    if players == 2 and position != "BB":
+        width = _HU_SHOVE[bisect.bisect_left(_HU_STACK_BUCKETS, eff_bb)]
+    else:
+        col = bisect.bisect_left(_STACK_BUCKETS, eff_bb)
+        width = _OPEN_SHOVE[_POS_GROUP.get(position, "middle")][col]
     if reshove:                       # shoving over someone's raise: a bit tighter
         width = max(4, width * 0.7)
     if observed_pct is not None:      # they've been shoving a lot: believe it
@@ -116,12 +122,16 @@ class OpponentModel:
 # standard short-stack game:
 #   * first in with <= OPEN_SHOVE_BB: shove the top N% of hands for the position
 #     and stack depth (push/fold), otherwise fold
+#   * first in with up to RESHOVE_BB: the strongest part of that range makes a
+#     small raise (2bb, happy to get shoved on), the rest shoves; the deeper the
+#     stack, the more of it raises instead
 #   * facing a single open with <= RESHOVE_BB: re-shove when it's +EV (fold
 #     equity + equity when called), otherwise fold; never flat
 # Facing an all-in is handled by call_vs_shove above.
 
-OPEN_SHOVE_BB = 15
+OPEN_SHOVE_BB = 12
 RESHOVE_BB = 20
+SMALL_RAISE_BB = 2
 
 
 @lru_cache(maxsize=1)
@@ -145,17 +155,31 @@ def in_top(hand: str, width: float) -> float:
     return (width - lo) / (hi - lo)
 
 
-def open_shove_advice(hand: str, position: str, eff_bb: float) -> dict | None:
-    """{"all_in": p, "fold": 1-p} first in with a short stack, else None."""
-    if eff_bb > OPEN_SHOVE_BB:
+def open_shove_advice(hand: str, position: str, eff_bb: float, players: int = 6) -> dict | None:
+    """First in with a short stack: {"all_in", "raise" (2bb), "fold"} probabilities.
+
+    None above RESHOVE_BB (the normal charts take over).
+    """
+    if eff_bb > RESHOVE_BB:
         return None
-    p = in_top(hand, shove_width(position, eff_bb))
-    return {"all_in": round(p, 3), "fold": round(1 - p, 3)}
+    width = shove_width(position, eff_bb, players=players)
+    p_in = in_top(hand, width)
+    if eff_bb <= OPEN_SHOVE_BB:
+        return {"all_in": round(p_in, 3), "raise": 0.0, "fold": round(1 - p_in, 3)}
+    # 12-20bb: raise the top 35% (at 12bb) to 75% (at 20bb) of the range small
+    share = 0.35 + 0.4 * (eff_bb - OPEN_SHOVE_BB) / (RESHOVE_BB - OPEN_SHOVE_BB)
+    p_raise = in_top(hand, width * share)
+    return {"all_in": round(p_in - p_raise, 3), "raise": round(p_raise, 3), "fold": round(1 - p_in, 3)}
+
+
+HU_OPEN_WIDTH = 80.0     # heads-up the button opens most hands
 
 
 @lru_cache(maxsize=32)
-def open_width(position: str) -> float:
+def open_width(position: str, players: int = 6) -> float:
     """% of hands the bots open-raise from a position (their own chart)."""
+    if players == 2:
+        return HU_OPEN_WIDTH
     from bot.preflop_ranges import OPEN
     chart = OPEN.get(position, OPEN["MP"])
     n = lambda h: 6 if len(h) == 2 else 4 if h[2] == "s" else 12
@@ -163,13 +187,14 @@ def open_width(position: str) -> float:
 
 
 def reshove_advice(hand: str, opener_pos: str, pot: int, add: int, opener_add: int,
-                   bb: int, behind: int = 0, callers: int = 0) -> dict:
+                   bb: int, behind: int = 0, callers: int = 0, players: int = 6,
+                   can_bust: bool = True) -> dict:
     """{"all_in": p, "fold": 1-p} facing one open raise with a short stack.
 
     pot: chips in the middle now; add: chips we'd put in by shoving;
     opener_add: chips the opener needs to call it.
     """
-    wo = open_width(opener_pos)
+    wo = open_width(opener_pos, players)
     # Openers call a re-shove with roughly the top half of their range (more when
     # it's cheap for them), anyone behind can wake up, a caller has to fold too.
     call_frac = min(0.9, 0.5 + 0.25 * max(0.0, 1 - opener_add / (8 * bb)))
@@ -177,8 +202,9 @@ def reshove_advice(hand: str, opener_pos: str, pot: int, add: int, opener_add: i
     fold_eq = (1 - call_frac) * (0.95 ** behind) * (0.5 ** callers)
     eq = equity_vs_width(hand, wc)
     ev = fold_eq * pot + (1 - fold_eq) * (eq * (pot + add + opener_add) - add)
-    # Busting ends the game, so marginal stack-off spots aren't worth it:
-    # ask for a small edge before risking the stack.
-    ev -= 0.3 * bb + 0.02 * add
+    # Busting ends the game, so marginal stack-off spots aren't worth it: ask for
+    # a small edge before risking the stack. Not when we cover the opener.
+    if can_bust:
+        ev -= 0.3 * bb + 0.02 * add
     p = max(0.0, min(1.0, 0.5 + ev / (1.0 * bb)))       # mixes within ±0.5bb of the line
     return {"all_in": round(p, 3), "fold": round(1 - p, 3)}
