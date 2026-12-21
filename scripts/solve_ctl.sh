@@ -8,6 +8,7 @@
 #
 # Settings can be overridden with environment variables:
 #   SOLVER_DIR (default ~/TexasSolver), SPOTS (default: every spot, finished ones are skipped),
+#   DEPTHS (default 100,40,20 bb; finished ones are skipped),
 #   PYTHON (default: the "poker" conda env if present, else python3)
 
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,6 +18,8 @@ LOG="$STATE/run.log"
 SOLVER_DIR="${SOLVER_DIR:-$HOME/TexasSolver}"
 # Batch 2 (SB, MP, UTG vs BB) after batch 1 (BTN, CO); finished flops are skipped
 SPOTS="${SPOTS:-BTN_BB,CO_BB,SB_BB,MP_BB,UTG_BB}"
+# Batch 3: the same spots at 40bb, then 20bb (100bb is done and gets skipped)
+DEPTHS="${DEPTHS:-100,40,20}"
 if [ -z "$PYTHON" ]; then
     for p in "$HOME/miniconda3/envs/poker/bin/python" "$HOME/anaconda3/envs/poker/bin/python"; do
         [ -x "$p" ] && PYTHON="$p" && break
@@ -43,7 +46,7 @@ case "$1" in
         else
             cd "$PROJECT" || exit 1
             setsid nohup "$PYTHON" -u scripts/presolve_flops.py \
-                --solver-dir "$SOLVER_DIR" --spots "$SPOTS" >>"$LOG" 2>&1 < /dev/null &
+                --solver-dir "$SOLVER_DIR" --spots "$SPOTS" --depths "$DEPTHS" >>"$LOG" 2>&1 < /dev/null &
             echo $! > "$PIDFILE"
             echo "started (pid $!), log: $LOG"
         fi

@@ -1,6 +1,7 @@
 """Look up pre-solved TexasSolver flop strategies for the hero's current decision.
 
-Supported spots: 100bb single-raised pots where one player opened, everyone else
+Supported spots: single-raised pots (solved at 100bb, 40bb and 20bb, see
+DEPTH_WINDOWS) where one player opened, everyone else
 folded, and the big blind called (BTN, CO, MP, UTG or SB opener; 9-max middle
 seats use the MP solves, like the bots' own charts). A spot is used once its
 flops have been solved. Anything else returns None (panel shows
@@ -18,7 +19,17 @@ from functools import lru_cache
 
 from solver.flops import canonicalize, flop_key, map_cards
 
-DEFAULT_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "solver_postflop", "100bb", "srp")
+# data/solver_postflop/<depth>bb/srp/<spot>/<flop>.json.gz
+DEFAULT_ROOT = os.path.join(os.path.dirname(__file__), "..", "data", "solver_postflop")
+
+
+def depth_for(eff_stack_bb):
+    """Solved starting depth (bb) whose window holds this effective stack, else None."""
+    from solver.texas_solver import DEPTH_WINDOWS
+    for depth, (lo, hi) in DEPTH_WINDOWS.items():
+        if lo <= eff_stack_bb <= hi:
+            return depth
+    return None
 # Opener position -> solved spot. Positions the bots open with the MP chart
 # (UTG+1, LJ, HJ at 9-max) use the MP solves too.
 SPOT_FOR_OPENER = {"BTN": "BTN_BB", "CO": "CO_BB", "SB": "SB_BB", "UTG": "UTG_BB",
@@ -122,8 +133,8 @@ def _walk(node, street_log, game_pot, tree_pot, solver_id):
 
 
 class PostflopLibrary:
-    def __init__(self, data_dir=DEFAULT_DIR, live=None):
-        self.data_dir = data_dir
+    def __init__(self, root=DEFAULT_ROOT, live=None):
+        self.root = root
         self.live = live  # optional solver.live_solver.LiveSolver for turn/river
 
     def lookup(self, log, hero_seat, hero_cards, board, pot_now, current_bet,
@@ -146,14 +157,15 @@ class PostflopLibrary:
         opener_seat, opener_pos, bb_seat = spot_info
         if hero_seat not in (opener_seat, bb_seat):
             return None
-        if not 60 <= eff_stack_bb <= 150:
+        depth = depth_for(eff_stack_bb)
+        if depth is None:
             return None
 
         canon, perm = canonicalize(board[:3])
         spot = SPOT_FOR_OPENER[opener_pos]
-        path = os.path.join(self.data_dir, spot, flop_key(canon) + ".json.gz")
+        path = os.path.join(self.root, f"{depth}bb", "srp", spot, flop_key(canon) + ".json.gz")
         if not os.path.exists(path):
-            return None
+            return None             # not solved (yet) at this depth
         data = _load(path)
 
         from solver.texas_solver import SPOTS
@@ -166,7 +178,7 @@ class PostflopLibrary:
         tree, meta = data["tree"], data["meta"]
         tree_pot, stack = float(meta["pot"]), float(meta["stack"])
         weights = None
-        source = f"TexasSolver · {spot.replace('_', ' vs ')} SRP flop"
+        source = f"TexasSolver · {spot.replace('_', ' vs ')} SRP flop ({depth}bb)"
 
         for i, street in enumerate(streets):
             street_log = [e for e in log if e["street"] == street]

@@ -24,7 +24,7 @@ def flop(seat, pos, t, amount=0, pot=50):
             "commit_after": amount, "facing": 0, "pot_before": pot}
 
 
-def write_spot(root, spot, combo_ip, combo_oop):
+def write_spot(root, spot, combo_ip, combo_oop, depth=100):
     """A tiny solved flop: OOP checks or bets 18 at the root; IP faces the check."""
     canon, perm = canonicalize(BOARD)
     k_ip = "".join(map_cards(combo_ip, perm))
@@ -32,7 +32,7 @@ def write_spot(root, spot, combo_ip, combo_oop):
     tree = {"p": 1, "a": ["CHECK", "BET 18"], "s": {k_oop: [0.25, 0.75]},
             "c": {"CHECK": {"p": 0, "a": ["CHECK", "BET 33"], "s": {k_ip: [0.4, 0.6]}}}}
     pot, stack = SPOT_POT.get(spot, (55, 975))
-    path = os.path.join(root, spot, flop_key(canon) + ".json.gz")
+    path = os.path.join(root, f"{depth}bb", "srp", spot, flop_key(canon) + ".json.gz")
     os.makedirs(os.path.dirname(path))
     with gzip.open(path, "wt") as f:
         json.dump({"meta": {"pot": pot, "stack": stack}, "tree": tree}, f)
@@ -42,12 +42,12 @@ def write_spot(root, spot, combo_ip, combo_oop):
 def lib(tmp_path):
     write_spot(str(tmp_path), "SB_BB", combo_ip=["Qd", "Qc"], combo_oop=["As", "Kd"])
     write_spot(str(tmp_path), "UTG_BB", combo_ip=["As", "Kd"], combo_oop=["Qd", "Qc"])
-    return PostflopLibrary(data_dir=str(tmp_path))
+    return PostflopLibrary(root=str(tmp_path))
 
 
-def ask(lib, log, seat, cards):
+def ask(lib, log, seat, cards, eff_bb=97.5):
     return lib.lookup(log, seat, cards, BOARD, pot_now=50, current_bet=0,
-                      hero_stack=975, eff_stack_bb=97.5)
+                      hero_stack=int(eff_bb * 10), eff_stack_bb=eff_bb)
 
 
 def test_sb_opener_acts_first_out_of_position(lib):
@@ -100,3 +100,32 @@ def test_solve_input_uses_spot_pot(monkeypatch, tmp_path):
     assert "set_pot 50\n" in seen["text"]
     solve_flop("x", BOARD, "UTG_BB", str(tmp_path / "b.json.gz"))
     assert "set_pot 55\n" in seen["text"]
+
+
+def test_lookup_uses_the_depth_matching_the_stacks(tmp_path):
+    write_spot(str(tmp_path), "UTG_BB", combo_ip=["As", "Kd"], combo_oop=["Qd", "Qc"], depth=40)
+    lib = PostflopLibrary(root=str(tmp_path))
+    log = [pre(UTG_SEAT, "UTG", "raise"), pre(BB_SEAT, "BB", "call")]
+    hint = ask(lib, log, BB_SEAT, ["Qd", "Qc"], eff_bb=45)
+    assert hint and "(40bb)" in hint["source"]
+    assert ask(lib, log, BB_SEAT, ["Qd", "Qc"], eff_bb=97) is None    # 100bb not solved here
+    assert ask(lib, log, BB_SEAT, ["Qd", "Qc"], eff_bb=20) is None    # 20bb not solved here
+    assert ask(lib, log, BB_SEAT, ["Qd", "Qc"], eff_bb=5) is None     # too short for any
+
+
+def test_depth_windows():
+    from strategy.postflop_library import depth_for
+    assert [depth_for(x) for x in (150, 100, 60, 59, 30, 29, 10, 9)] == [100, 100, 100, 40, 40, 20, 20, None]
+
+
+def test_solve_input_uses_depth_stack(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_run(solver_dir, text):
+        seen["text"] = text
+        return {"node_type": "action_node", "player": 1, "actions": []}, {}
+    monkeypatch.setattr("solver.texas_solver.run_solver", fake_run)
+    solve_flop("x", BOARD, "CO_BB", str(tmp_path / "a.json.gz"), depth=40)
+    assert "set_effective_stack 375\n" in seen["text"] and "set_pot 55\n" in seen["text"]
+    solve_flop("x", BOARD, "SB_BB", str(tmp_path / "b.json.gz"), depth=20)
+    assert "set_effective_stack 175\n" in seen["text"] and "set_pot 50\n" in seen["text"]

@@ -119,6 +119,18 @@ SPOTS = {
 }
 SPOT_POT = {"SB_BB": (SRP_SB_POT, SRP_SB_STACK)}   # others: (SRP_100BB_POT, SRP_100BB_STACK)
 
+# Starting stack depths with solved flops (bb). Same spots, ranges and 2.5bb opens
+# at each depth; only the stacks behind change. The hint lookup uses the depth
+# whose window holds the hand's effective stack (see DEPTH_WINDOWS).
+DEPTHS = (100, 40, 20)
+DEPTH_WINDOWS = {100: (60, 150), 40: (30, 60), 20: (10, 30)}
+
+
+def spot_pot_stack(spot, depth=100):
+    """(pot, stack behind) in chips at the flop for a spot solved at `depth` bb."""
+    pot = SPOT_POT.get(spot, (SRP_100BB_POT, SRP_100BB_STACK))[0]
+    return pot, depth * 10 - 25          # 2.5bb (25 chips) already in the pot
+
 # Flop gets two sizes (the decisions we store). At 100bb the stack-to-pot ratio
 # is ~18, so every raise size multiplies the tree; later streets therefore get a
 # single bet size and only all-in as a raise in the "fast" profile.
@@ -231,10 +243,10 @@ def compact_tree(node, digits=3):
     return out
 
 
-def solve_flop(solver_dir, board, spot, out_path, pot=None, stack=None, **kw):
+def solve_flop(solver_dir, board, spot, out_path, pot=None, stack=None, depth=100, **kw):
     """Solve one flop for a spot and save it as gzip JSON. Returns the output path."""
     ip_pos, oop_pos, range_ip, range_oop = SPOTS[spot]
-    dpot, dstack = SPOT_POT.get(spot, (SRP_100BB_POT, SRP_100BB_STACK))
+    dpot, dstack = spot_pot_stack(spot, depth)
     pot, stack = pot or dpot, stack or dstack
     profile = kw.pop("profile", "fast")
     text = build_input(board, pot, stack, expand_range(range_ip),
@@ -242,7 +254,7 @@ def solve_flop(solver_dir, board, spot, out_path, pot=None, stack=None, **kw):
     tree, stats = run_solver(solver_dir, text)
     data = {
         "meta": {"board": board, "spot": spot, "ip": ip_pos, "oop": oop_pos,
-                 "pot": pot, "stack": stack, "solver": "TexasSolver",
+                 "pot": pot, "stack": stack, "depth_bb": depth, "solver": "TexasSolver",
                  "profile": profile, "target_accuracy": kw.get("accuracy", 1.0), **stats},
         "tree": compact_tree(tree),
     }
