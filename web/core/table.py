@@ -359,6 +359,9 @@ class PokerTable:
             self._later(STREET_PAUSE, self._continue, state.hand_number)
         else:
             self._push_all(events=events)
+            # Someone folding changes everyone's win chance; only recalculated
+            # when the players in the hand actually change (deduped by key)
+            self._push_all_odds()
             self._advance()
 
     def _continue(self, hand_no: int):

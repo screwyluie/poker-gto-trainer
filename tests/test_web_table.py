@@ -217,3 +217,23 @@ def test_last_hand_decisions_stay_available_during_the_next_hand():
             assert last is None                  # nothing finished yet
         else:
             assert last == hand - 1 and has_decisions
+
+
+
+def test_win_odds_recalculated_when_players_fold(monkeypatch):
+    """Odds are refreshed after every action (folds change the player count),
+    not only when a new card comes out."""
+    from web.core.table import PokerTable
+    calls = []
+    real_apply = PokerTable._apply
+
+    def apply(self, seat, action, source):
+        before = len(calls)
+        real_apply(self, seat, action, source)
+        if action.type.value == "fold" and not self.engine.state.is_hand_over:
+            calls.append(("fold", len(calls) - before))
+    monkeypatch.setattr(PokerTable, "_apply", apply)
+    monkeypatch.setattr(PokerTable, "_push_all_odds", lambda self: calls.append("odds"))
+    run([("ann", "Ann")], lambda L: ("check", None) if L["check"] else ("call", None), hands=2)
+    folds = [c for c in calls if isinstance(c, tuple)]
+    assert folds and all(n >= 1 for _, n in folds)
