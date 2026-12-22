@@ -549,6 +549,7 @@ function renderOdds() {
     if (k) {
       let t = `Win <b style="color:${oddsColor(k[0], n)}">${Math.round(k[0] * 100)}%</b>`;
       if (k[1] >= 0.01) t += ` <span class="tie">tie ${Math.round(k[1] * 100)}%</span>`;
+      if (p.is_you) t += potOddsText(k);
       parts.push(t);
     }
     if (c && (!k || Math.abs(c[0] - k[0]) >= 0.005)) {
@@ -558,11 +559,34 @@ function renderOdds() {
     const el = document.createElement("div");
     el.className = "odds";
     el.innerHTML = parts.join("<br>");
-    el.title = `Even share with ${n} in the hand: ${fair}%. Green above ${Math.round(fair * 1.2)}%, ` +
+    const po = p.is_you && k ? potOdds() : null;
+    el.title = (po ? `Pot odds: call ${money(po.call)} to win ${money(po.pot)}, so you need to win ` +
+      `${Math.round(po.need * 100)}% of the time to break even.\n` : "") +
+      `Even share with ${n} in the hand: ${fair}%. Green above ${Math.round(fair * 1.2)}%, ` +
       `amber ${Math.round(fair * 0.8)}–${Math.round(fair * 1.2)}%, red below ${Math.round(fair * 0.8)}%.` +
       (c ? " 👁 = hole cam (every player's real cards)." : "");
     box.appendChild(el);
   }
+}
+
+/* Pot odds when you face a bet: the share of the final pot your call is, i.e. how
+   often you need to win for calling to break even. Green when your win chance
+   (ties count half) beats it, red when it doesn't. */
+const money = (n) => "$" + Math.round(n).toLocaleString();
+
+function potOdds() {
+  const v = S.view, t = S.turn;
+  const call = t && t.legal && t.legal.call;
+  if (!v || !call) return null;
+  return { call, pot: v.pot, need: call / (v.pot + call) };
+}
+
+function potOddsText(k) {
+  const po = potOdds();
+  if (!po) return "";
+  const eq = k[0] + k[1] / 2, ok = eq >= po.need;
+  return ` · need <b style="color:${ok ? "#2ecc71" : "#e74c3c"}">${Math.round(po.need * 100)}%</b>` +
+    `<span class="po-detail"> (${money(po.call)} to win ${money(po.pot)})</span>`;
 }
 
 /* ------------------------------------------------------------------ controls */

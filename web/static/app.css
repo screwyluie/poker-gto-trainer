@@ -247,6 +247,7 @@ body.cards-band .card .suit-big { left: 0; right: 0; bottom: 0; height: 48%;
   #topbar .blinds .lv, #topbar .blinds .nx { display: none; }
   #topbar .blinds .up { display: inline; }
   #topbar .title { display: none; }
+  .odds .po-detail { display: none; }
   #result { display: none; }          /* the top bar already shows the result */
   #actions button { padding: 12px 2px; font-size: 14px; }
 }
