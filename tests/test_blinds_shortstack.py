@@ -60,7 +60,8 @@ def test_rebuy_gets_starting_stack_after_blinds_rise():
 def test_open_shove_ranges():
     assert open_shove_advice("AA", "UTG", 10)["all_in"] == 1
     assert open_shove_advice("72o", "UTG", 10)["all_in"] == 0
-    assert open_shove_advice("K9o", "SB", 10)["all_in"] == 1     # wide from the SB
+    assert open_shove_advice("K9o", "SB", 7)["all_in"] == 1      # wide from the SB when very short
+    assert open_shove_advice("K9o", "SB", 10)["raise"] == 1      # 8-12bb: most hands raise small
     assert open_shove_advice("AA", "UTG", 40) is None           # deep: charts, not push/fold
 
 
@@ -76,12 +77,12 @@ def test_bots_shove_or_fold_when_short():
     from strategy.loader import StrategyLoader
     random.seed(3)
     loader = StrategyLoader(cache_size=50)
-    t = Table(num_players=6, stack_bb=10)
+    t = Table(num_players=6, stack_bb=6)
     bots = {p.seat: GTOBot(p, loader=loader) for p in t.state.players}
     kinds = set()
     for _ in range(60):
         for p in t.state.players:
-            p.stack, p.is_eliminated = 100, False
+            p.stack, p.is_eliminated = 60, False
         st = t.start_hand()
         while st.round == "preflop" and not st.is_hand_over:
             cur = st.get_player_at_seat(st.current_seat)
@@ -93,7 +94,7 @@ def test_bots_shove_or_fold_when_short():
             if first_in:
                 kinds.add(a.type.value)
             st = t.process_action(a)
-    assert kinds <= {"fold", "all_in"} and "all_in" in kinds    # no min-raises at 10bb
+    assert kinds <= {"fold", "all_in"} and "all_in" in kinds    # push/fold at 6bb
 
 
 def test_heads_up_button_shoves_wide():
@@ -117,10 +118,20 @@ def test_no_junk_reshove_in_reported_spot():
         assert reshove_advice(hand, "CO", 700, 1070, 670, 200, behind=2, players=5)["all_in"] == 0
 
 
-def test_small_raise_mixed_in_at_12_to_20bb():
-    assert open_shove_advice("AA", "BTN", 16)["raise"] == 1          # strongest raise small
-    assert open_shove_advice("A7o", "BTN", 16)["all_in"] == 1        # the rest shove
-    assert open_shove_advice("AA", "BTN", 10)["raise"] == 0          # pure push/fold below 12bb
+def test_small_raises_above_8bb():
+    assert open_shove_advice("A7o", "BTN", 16) == {"all_in": 0.0, "raise": 1.0, "fold": 0.0}
+    assert open_shove_advice("AA", "BTN", 16)["all_in"] == 0         # no first-in all-in above 12bb
+    assert open_shove_advice("AA", "BTN", 9)["all_in"] == 1          # 8-12bb: only the best shove
+    assert open_shove_advice("A7o", "BTN", 9)["raise"] == 1
+    assert open_shove_advice("A7o", "BTN", 6)["all_in"] == 1         # push/fold at 8bb and below
+
+
+def test_facing_open_calls_reshoves_or_folds():
+    # BB with 16bb vs a BTN 2bb open (blinds 5/10): pot 35, 10 more to call
+    spot = dict(opener_pos="BTN", pot=35, add=150, opener_add=140, bb=10, to_call=10)
+    assert reshove_advice("AA", **spot)["all_in"] == 1
+    assert reshove_advice("KTo", **spot)["call"] == 1
+    assert reshove_advice("92o", **spot)["fold"] > 0.9
 
 
 def test_no_bust_margin_when_covering_the_opener():

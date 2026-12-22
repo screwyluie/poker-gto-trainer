@@ -32,11 +32,12 @@ def gto_hint(engine, player, available, postflop_hint, model=None) -> dict | Non
             names = {"all_in": "all-in", "raise": "raise to 2bb"}
             strategy = {names.get(a, a): f for a, f in advice.items() if f > 0}
             if info["kind"] == "open":
-                why = (f"Push/fold at {info['eff_bb']:.0f}bb: play the top ~{info['width']:.0f}% from here"
-                       + (" (strongest raise small, the rest shove)" if info["eff_bb"] > 12 else ", all-in or fold"))
+                why = (f"Short stack ({info['eff_bb']:.0f}bb): play the top ~{info['width']:.0f}% from here, "
+                       + ("all-in or fold" if info["eff_bb"] <= 8 else
+                          "raise small; all-in only with the strongest" if info["eff_bb"] <= 12 else "raise small"))
             else:
                 why = (f"{info['eff_bb']:.0f}bb vs {info['opener']}'s open (~{info['opener_width']:.0f}% range): "
-                       "re-shove or fold, don't flat")
+                       "call, re-shove or fold, whichever wins the most chips")
             return {"strategy": strategy, "recommended_action": max(strategy, key=strategy.get),
                     "hand_name": query.hand_name, "source": why}
         shove = facing_shove_advice(state, player, query.hand_name, model, detail=True)

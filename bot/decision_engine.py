@@ -129,6 +129,8 @@ class DecisionEngine:
                 if target < player.stack + player.current_bet:
                     return Action(ActionType.RAISE, target)
             label = "all_in"
+        if label == "call" and by_type.get(ActionType.CALL):
+            return by_type[ActionType.CALL]
         if label == "all_in":
             shove = by_type.get(ActionType.ALL_IN)
             if shove is None:
@@ -420,7 +422,8 @@ def short_stack_advice(state, player, hand_name: str, position: str, detail: boo
         opener_add = max(0, min(opener.stack + opener.current_bet, mine) - opener.current_bet)
         advice = reshove_advice(hand_name, opener_pos, state.pot, player.stack, opener_add, bb,
                                 behind=behind, callers=callers, players=players,
-                                can_bust=mine <= opener.stack + opener.current_bet)
+                                can_bust=mine <= opener.stack + opener.current_bet,
+                                to_call=state.current_bet - player.current_bet)
         info.update(kind="reshove", opener=opener.name, opener_width=open_width(opener_pos, players))
     else:
         return None

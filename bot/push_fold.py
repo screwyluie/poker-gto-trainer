@@ -15,6 +15,7 @@ it out the way a strong player would:
 from __future__ import annotations
 
 import bisect
+import math
 import json
 import os
 from functools import lru_cache
@@ -124,16 +125,19 @@ class OpponentModel:
 # standard short-stack game:
 #   * first in with <= OPEN_SHOVE_BB: shove the top N% of hands for the position
 #     and stack depth (push/fold), otherwise fold
-#   * first in with up to RESHOVE_BB: the strongest part of that range makes a
-#     small raise (2bb, happy to get shoved on), the rest shoves; the deeper the
-#     stack, the more of it raises instead
-#   * facing a single open with <= RESHOVE_BB: re-shove when it's +EV (fold
-#     equity + equity when called), otherwise fold; never flat
+#   * first in with up to RESHOVE_BB: raise small (2bb) with the playing range;
+#     up to ALLIN_FIRST_IN_BB the very strongest part shoves instead (less of
+#     it the deeper the stack), above that nothing shoves first in
+#   * facing a single open with <= RESHOVE_BB: whichever of fold / call /
+#     re-shove wins the most chips (fold equity + equity when called for the
+#     shove, equity at the price for the call); the best hands prefer the shove
 # Facing an all-in is handled by call_vs_shove above.
 
-OPEN_SHOVE_BB = 12
+OPEN_SHOVE_BB = 8
+ALLIN_FIRST_IN_BB = 12
 RESHOVE_BB = 20
 SMALL_RAISE_BB = 2
+PREMIUM_PCT = 8          # top 8% of hands (TT+, AJ+, ...) prefer the all-in
 
 
 @lru_cache(maxsize=1)
@@ -168,10 +172,11 @@ def open_shove_advice(hand: str, position: str, eff_bb: float, players: int = 6)
     p_in = in_top(hand, width)
     if eff_bb <= OPEN_SHOVE_BB:
         return {"all_in": round(p_in, 3), "raise": 0.0, "fold": round(1 - p_in, 3)}
-    # 12-20bb: raise the top 35% (at 12bb) to 75% (at 20bb) of the range small
-    share = 0.35 + 0.4 * (eff_bb - OPEN_SHOVE_BB) / (RESHOVE_BB - OPEN_SHOVE_BB)
-    p_raise = in_top(hand, width * share)
-    return {"all_in": round(p_in - p_raise, 3), "raise": round(p_raise, 3), "fold": round(1 - p_in, 3)}
+    # 8-12bb: the strongest 30% of the range (at 8bb) down to none (at 12bb) shoves;
+    # everything else in the range raises small
+    share = max(0.0, 0.3 * (ALLIN_FIRST_IN_BB - eff_bb) / (ALLIN_FIRST_IN_BB - OPEN_SHOVE_BB))
+    p_shove = in_top(hand, width * share) if share else 0.0
+    return {"all_in": round(p_shove, 3), "raise": round(p_in - p_shove, 3), "fold": round(1 - p_in, 3)}
 
 
 HU_OPEN_WIDTH = 80.0     # heads-up the button opens most hands
@@ -190,7 +195,7 @@ def open_width(position: str, players: int = 6) -> float:
 
 def reshove_advice(hand: str, opener_pos: str, pot: int, add: int, opener_add: int,
                    bb: int, behind: int = 0, callers: int = 0, players: int = 6,
-                   can_bust: bool = True) -> dict:
+                   can_bust: bool = True, to_call: int = 0) -> dict:
     """{"all_in": p, "fold": 1-p} facing one open raise with a short stack.
 
     pot: chips in the middle now; add: chips we'd put in by shoving;
@@ -210,6 +215,25 @@ def reshove_advice(hand: str, opener_pos: str, pot: int, add: int, opener_add: i
     # a small edge before risking the stack. Not when we cover the opener.
     if can_bust:
         ev -= 0.3 * bb + 0.02 * add
-    # Only clearly close spots mix (±0.15bb); anything worse just folds
-    p = max(0.0, min(1.0, 0.5 + ev / (0.3 * bb)))
-    return {"all_in": round(p, 3), "fold": round(1 - p, 3)}
+    evs = {"fold": 0.0, "all_in": ev}
+    if 0 < to_call < add:
+        # Calling: equity vs the whole opening range at this price, discounted
+        # because we won't always get to realize it (out of position, players
+        # still to act behind who can squeeze)
+        # (weak hands realize much less of their equity than strong ones).
+        eq_call = equity_vs_width(hand, wo)
+        realize = max(0.5, min(0.95, 0.55 + 0.8 * (eq_call - 0.3))) * (0.9 ** behind) * (0.8 ** callers)
+        evs["call"] = realize * eq_call * (pot + to_call) - to_call
+    if ev > 0 and _rank_pct().get(hand, (100, 100))[1] <= PREMIUM_PCT:
+        evs.pop("call", None)        # the best hands get it in
+    return _soft_choice(evs, bb)
+
+
+def _soft_choice(evs: dict, bb: int) -> dict:
+    """Mostly the highest-EV option; options within ~0.15bb of it share the mix."""
+    best = max(evs.values())
+    w = {k: math.exp((v - best) / (0.05 * bb)) for k, v in evs.items()}
+    w = {k: v for k, v in w.items() if v >= 0.02}
+    tot = sum(w.values())
+    out = {k: round(w.get(k, 0.0) / tot, 3) for k in ("all_in", "call", "fold") if k in evs}
+    return out
