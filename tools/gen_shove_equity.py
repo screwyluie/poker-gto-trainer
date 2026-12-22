@@ -68,23 +68,38 @@ def job(args):
     return key, eq_vs(hero, villains, n, seed)
 
 
+def top_range(order, w):
+    """Combos of the first `w`% of hands in `order`."""
+    target = 1326 * w / 100
+    out, count = [], 0
+    for h in order:
+        if count >= target:
+            break
+        out += combos(h)
+        count += len(combos(h))
+    return out
+
+
+# Hands are ranked by equity against a typical calling range (the top 20%), not
+# against a random hand: a shove only gets called by good hands, so small pairs
+# and suited cards rank above weak offsuit high cards like Q5o or K2o.
+RANK_VS = 20
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 1500
     classes = hand_classes()
     all_combos = [c for h in classes for c in combos(h)]
     with Pool(max(1, os.cpu_count() or 1)) as pool:
         vs_random = dict(pool.map(job, [(h, all_combos, n * 2, i) for i, h in enumerate(classes)]))
-        order = sorted(classes, key=lambda h: -vs_random[h])
-        table = {"widths": WIDTHS, "order": order, "equity": {}}
+        first = sorted(classes, key=lambda h: -vs_random[h])
+        callers = top_range(first, RANK_VS)
+        vs_callers = dict(pool.map(job, [(h, callers, n * 2, 7000 + i) for i, h in enumerate(classes)]))
+        order = sorted(classes, key=lambda h: -vs_callers[h])
+        table = {"widths": WIDTHS, "order": order, "ranked_vs_top": RANK_VS, "equity": {}}
         jobs = []
         for w in WIDTHS:
-            target = 1326 * w / 100
-            rng_combos, count = [], 0
-            for h in order:
-                if count >= target:
-                    break
-                rng_combos += combos(h)
-                count += len(combos(h))
+            rng_combos = top_range(order, w)
             for i, h in enumerate(classes):
                 jobs.append(((w, h), rng_combos, i * 100 + w))
         res = pool.map(job, [(key, vc, n, s) for key, vc, s in jobs])

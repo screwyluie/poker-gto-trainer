@@ -25,11 +25,13 @@ _DATA = os.path.join(os.path.dirname(__file__), "data", "shove_equity.json")
 # Roughly the chip-EV push/fold widths for a 6-handed table.
 _STACK_BUCKETS = [5, 8, 12, 17, 25, 40]       # upper bounds; above 40bb -> last column
 _OPEN_SHOVE = {
-    "early": [30, 22, 15, 11, 8, 5, 4],
-    "middle": [35, 27, 18, 13, 10, 6, 4],
-    "CO": [48, 38, 25, 18, 14, 8, 4],
-    "BTN": [62, 50, 35, 27, 20, 12, 5],
-    "SB": [78, 65, 50, 42, 33, 20, 6],
+    # A bit tighter than chip-EV push charts: busting ends the game, so the
+    # marginal shoves aren't worth it (heads-up stays wide, see below)
+    "early": [25, 18, 12, 9, 8, 5, 4],
+    "middle": [30, 22, 15, 11, 10, 6, 4],
+    "CO": [40, 30, 20, 15, 14, 8, 4],
+    "BTN": [52, 40, 28, 22, 20, 12, 5],
+    "SB": [65, 52, 40, 33, 30, 20, 6],
 }
 # Heads-up the button (= small blind) shoves far wider: roughly the Nash push range
 _HU_STACK_BUCKETS = [3, 5, 8, 12, 17, 25, 40]
@@ -195,9 +197,11 @@ def reshove_advice(hand: str, opener_pos: str, pot: int, add: int, opener_add: i
     opener_add: chips the opener needs to call it.
     """
     wo = open_width(opener_pos, players)
-    # Openers call a re-shove with roughly the top half of their range (more when
-    # it's cheap for them), anyone behind can wake up, a caller has to fold too.
-    call_frac = min(0.9, 0.5 + 0.25 * max(0.0, 1 - opener_add / (8 * bb)))
+    # How much of their range the opener calls with depends on their price:
+    # needing ~45% equity they call about half, needing ~25% nearly everything.
+    # Anyone behind can wake up, and a caller has to fold too.
+    need = opener_add / max(1, pot + add + opener_add)
+    call_frac = max(0.35, min(0.95, 1.6 - 2.5 * need))
     wc = max(3.0, wo * call_frac)
     fold_eq = (1 - call_frac) * (0.95 ** behind) * (0.5 ** callers)
     eq = equity_vs_width(hand, wc)
@@ -206,5 +210,6 @@ def reshove_advice(hand: str, opener_pos: str, pot: int, add: int, opener_add: i
     # a small edge before risking the stack. Not when we cover the opener.
     if can_bust:
         ev -= 0.3 * bb + 0.02 * add
-    p = max(0.0, min(1.0, 0.5 + ev / (1.0 * bb)))       # mixes within ±0.5bb of the line
+    # Only clearly close spots mix (±0.15bb); anything worse just folds
+    p = max(0.0, min(1.0, 0.5 + ev / (0.3 * bb)))
     return {"all_in": round(p, 3), "fold": round(1 - p, 3)}

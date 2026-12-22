@@ -97,8 +97,24 @@ def test_bots_shove_or_fold_when_short():
 
 
 def test_heads_up_button_shoves_wide():
-    assert open_shove_advice("J4o", "BTN/SB", 6, players=2)["all_in"] == 1
-    assert open_shove_advice("J4o", "BTN", 6)["all_in"] == 0        # 6-handed: too loose
+    assert open_shove_advice("Q5o", "BTN/SB", 6, players=2)["all_in"] == 1
+    assert open_shove_advice("K2o", "BTN/SB", 6, players=2)["all_in"] == 1
+    assert open_shove_advice("Q5o", "BTN", 6)["all_in"] == 0        # 6-handed: too loose
+
+
+def test_junk_never_shoves_short_handed_tables():
+    for players in (3, 4, 5, 6):
+        for pos in ("UTG", "MP", "CO", "BTN", "SB"):
+            for eff in range(4, 21):
+                for hand in ("Q5o", "Q4o", "92o", "J4o", "T6o"):
+                    a = open_shove_advice(hand, pos, eff, players)
+                    assert a["all_in"] == 0 and a["raise"] == 0, (hand, pos, eff, players)
+
+
+def test_no_junk_reshove_in_reported_spot():
+    # blinds 100/200, CO opened to 400, BTN with 1070 and two players behind
+    for hand in ("92o", "Q5o", "Q4o"):
+        assert reshove_advice(hand, "CO", 700, 1070, 670, 200, behind=2, players=5)["all_in"] == 0
 
 
 def test_small_raise_mixed_in_at_12_to_20bb():
