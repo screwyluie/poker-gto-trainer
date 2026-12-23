@@ -237,3 +237,24 @@ def test_win_odds_recalculated_when_players_fold(monkeypatch):
     run([("ann", "Ann")], lambda L: ("check", None) if L["check"] else ("call", None), hands=2)
     folds = [c for c in calls if isinstance(c, tuple)]
     assert folds and all(n >= 1 for _, n in folds)
+
+
+def test_min_raise_equal_to_stack_is_an_all_in():
+    """BB with 150 total facing a raise to 100: the smallest raise (150) is all-in."""
+    from engine.table import Table
+    from models.action import ActionType
+    t = Table(num_players=3, stack_bb=100)
+    t.set_blinds(25, 50)                          # the reported hand: 25/50, raise to 100
+    st = t.start_hand()
+    seats = {t.get_position_name(p.seat): p for p in st.players}
+    bb = seats["BB"]
+    bb.stack = 150 - bb.current_bet               # 150 in total, blind already posted
+    from models.action import Action
+    while st.current_seat != bb.seat:              # button raises to 100, SB folds
+        cur = st.get_player_at_seat(st.current_seat)
+        a = Action(ActionType.RAISE, 100) if st.current_bet < 100 else Action(ActionType.FOLD)
+        st = t.process_action(a)
+    types = {a.type for a in t.get_available_actions()}
+    assert ActionType.ALL_IN in types and ActionType.RAISE not in types
+    st = t.process_action(Action(ActionType.ALL_IN, bb.stack))
+    assert bb.is_all_in and bb.current_bet == 150

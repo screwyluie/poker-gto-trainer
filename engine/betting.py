@@ -104,8 +104,8 @@ class BettingRound:
 
                 # Check if player can raise at all (have enough stack)
                 raise_cost = min_raise_total - player.current_bet
-                if raise_cost > player.stack:
-                    # Can only all-in
+                if raise_cost >= player.stack:
+                    # The smallest raise takes every chip (or more): that's an all-in
                     actions.append(Action(ActionType.ALL_IN, player.stack))
                 else:
                     # Normal raise is possible

@@ -299,6 +299,7 @@ class PokerTable:
             return "Not your turn"
         action = self._legal_action(seat, kind, amount)
         if action is None:
+            self._push_turn(user)        # hand the turn back so the buttons work again
             return "That action isn't allowed right now"
         self._apply(seat, action, "human")
         return None
@@ -314,7 +315,9 @@ class PokerTable:
             return Action(ActionType.CHECK)
         if kind == "call" and ActionType.CALL in avail:
             return avail[ActionType.CALL]
-        if kind == "all_in" and ActionType.ALL_IN in avail:
+        if kind == "all_in" and (ActionType.ALL_IN in avail or any(
+                a.type in (ActionType.BET, ActionType.RAISE) and a.amount >= player.stack + player.current_bet
+                for a in avail.values())):
             return Action(ActionType.ALL_IN, player.stack)
         if kind in ("bet", "raise"):
             opts = [a for a in self.engine.get_available_actions()
