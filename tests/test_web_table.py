@@ -258,3 +258,47 @@ def test_min_raise_equal_to_stack_is_an_all_in():
     assert ActionType.ALL_IN in types and ActionType.RAISE not in types
     st = t.process_action(Action(ActionType.ALL_IN, bb.stack))
     assert bb.is_all_in and bb.current_bet == 150
+
+
+def _heads_up_blinds_allin(stacks, blinds=(2500, 5000), hands=1):
+    """Run one heads-up hand where the blinds eat (some of) the stacks."""
+    from web.core.table import PokerTable
+    ends, turns = [], []
+    orig = PokerTable.next_hand
+
+    def next_hand(self):
+        if self.engine:
+            self.engine.set_blinds(*blinds)
+            for p, s in zip(self.engine.state.players, stacks):
+                p.stack = s
+        return orig(self)
+    PokerTable.next_hand = next_hand
+    orig_send = Harness.send
+
+    def send(self, user, msg):
+        if msg["t"] == "update" and any(e["type"] == "hand_end" for e in msg["events"]):
+            ends.append(msg["view"]["hand"])
+        if msg["t"] == "turn":
+            turns.append(msg)
+        orig_send(self, user, msg)
+    Harness.send = send
+    try:
+        run([("ann", "Ann")], lambda L: ("check", None) if L["check"] else ("call", None),
+            settings=Settings(num_players=2, rebuy=True), hands=hands)
+    finally:
+        PokerTable.next_hand = orig
+        Harness.send = orig_send
+    return ends, turns
+
+
+def test_hand_finishes_when_blinds_put_everyone_all_in():
+    ends, _ = _heads_up_blinds_allin((2500, 5000))      # both all-in posting the blinds
+    assert ends
+
+
+def test_no_decision_against_only_all_in_players():
+    # two hands so the button (= small blind) is on each seat once
+    ends, turns = _heads_up_blinds_allin((20000, 2000), blinds=(2500, 5000), hands=2)
+    assert ends
+    # whoever covers the short all-in blind is never asked to act against nobody
+    assert all(not (t["legal"]["check"] and t["legal"]["raise"]) for t in turns)

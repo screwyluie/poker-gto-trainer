@@ -248,6 +248,8 @@ class PokerTable:
         if self._live:
             self._live.cancel_except(state.hand_number)
         self._start_stacks = [p.stack + p.total_bet for p in state.players]
+        if state.is_hand_over:
+            self._board_shown = 0       # blinds put everyone all-in: keep the board hidden for the runout
         self._phase = "dealing"
         dealt = len(state.seated_players()) * 2
         self._push_all(events=[{"type": "deal", "hand": state.hand_number,
@@ -259,6 +261,12 @@ class PokerTable:
         if self._hand_no() != hand_no:
             return
         self._phase = "acting"
+        if self.engine.state.is_hand_over:
+            # Posting the blinds put everyone all-in, so nobody had a decision and
+            # the engine already played the hand out: show the runout and result.
+            self._board_shown = None
+            self._finish(0, [])
+            return
         self._push_all_odds()
         self._advance()
 
@@ -269,6 +277,12 @@ class PokerTable:
             return
         cur = state.get_player_at_seat(state.current_seat)
         if not cur or not cur.can_act():
+            return
+        others = [p for p in state.players if p.seat != cur.seat and p.is_active and p.hand]
+        if others and all(p.is_all_in for p in others) and cur.current_bet >= state.current_bet:
+            # Everyone else is all-in and nothing is owed: there's no decision to
+            # make (no one could call a bet), so check automatically.
+            self._apply(cur.seat, Action(ActionType.CHECK), "auto")
             return
         seat = self.seats[cur.seat]
         if seat.is_bot:
