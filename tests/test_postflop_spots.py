@@ -129,3 +129,46 @@ def test_solve_input_uses_depth_stack(monkeypatch, tmp_path):
     assert "set_effective_stack 375\n" in seen["text"] and "set_pot 55\n" in seen["text"]
     solve_flop("x", BOARD, "SB_BB", str(tmp_path / "b.json.gz"), depth=20)
     assert "set_effective_stack 175\n" in seen["text"] and "set_pot 50\n" in seen["text"]
+
+
+class FakeLive:
+    """Stand-in live solver: returns a canned turn tree, with the extra bet size if asked."""
+
+    def __init__(self, hero_key):
+        self.hero_key, self.requests = hero_key, []
+
+    def _tree(self, extra):
+        ip = {"p": 0, "a": ["CHECK", "BET 30", "BET 68"], "s": {}}
+        if extra:
+            amt = round(91 * extra / 100)
+            ip["a"].insert(1, f"BET {amt}")
+            ip["c"] = {f"BET {amt}": {"p": 1, "a": ["FOLD", "CALL", "RAISE 40"],
+                                       "s": {self.hero_key: [0.2, 0.7, 0.1]}}}
+        return {"p": 1, "a": ["CHECK", "BET 30"], "s": {}, "c": {"CHECK": ip}}
+
+    def request(self, key, board, pot, stack, weights, street, extra_bet=None):
+        self.requests.append((key, extra_bet))
+        return "ready", {"tree": self._tree(extra_bet), "meta": {"pot": pot, "stack": stack}}
+
+    def get(self, key):
+        return "none", None
+
+
+def test_off_size_turn_bet_is_re_solved(tmp_path):
+    canon, perm = canonicalize(BOARD)
+    hero_key = "".join(map_cards(["Qd", "Qc"], perm))
+    write_spot(str(tmp_path), "UTG_BB", combo_ip=["As", "Kd"], combo_oop=["Qd", "Qc"])
+    live = FakeLive(hero_key)
+    lib = PostflopLibrary(root=str(tmp_path), live=live)
+    log = [pre(UTG_SEAT, "UTG", "raise"), pre(BB_SEAT, "BB", "call"),
+           flop(BB_SEAT, "BB", "check", pot=55), flop(UTG_SEAT, "UTG", "check", pot=55),
+           {"street": "turn", "seat": BB_SEAT, "pos": "BB", "type": "check", "amount": 0,
+            "commit_after": 0, "facing": 0, "pot_before": 91},
+           {"street": "turn", "seat": UTG_SEAT, "pos": "UTG", "type": "bet", "amount": 10,
+            "commit_after": 10, "facing": 0, "pot_before": 91}]
+    args = dict(log=log, hero_seat=BB_SEAT, hero_cards=["Qd", "Qc"], board=BOARD + ["9h"],
+                pot_now=101, current_bet=10, hero_stack=950, eff_stack_bb=95, hand_id=7, street_pot=91)
+    assert lib.lookup(**args) is None                       # bots don't trigger re-solves
+    hint = lib.lookup(**args, resolve=True)
+    assert hint and hint["strategy"]["call"] == 0.7 and "11% bet" in hint["source"]
+    assert live.requests[-1] == ((7, "turn", "bet11"), 11)

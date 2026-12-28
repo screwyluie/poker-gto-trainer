@@ -109,10 +109,19 @@ def _label(action, p, commits, tree_pot, stack):
     return f"raise {ratio:.1f}x", ("raise", ratio)
 
 
+class SizeMismatch:
+    """_walk result when a bet doesn't match any size in the tree."""
+
+    def __init__(self, entry, pct):
+        self.entry, self.pct = entry, pct
+
+
 def _walk(node, street_log, game_pot, tree_pot, solver_id):
     """Follow one street's logged actions through a compact tree.
 
-    Returns (node, path, commits) or None when the line leaves the tree.
+    Returns (node, path, commits), None when the line leaves the tree, or a
+    SizeMismatch when the street's first bet is a size the tree doesn't have
+    (a live street can then be re-solved with that size added).
     """
     commits = {0: 0.0, 1: 0.0}
     path = []
@@ -121,6 +130,8 @@ def _walk(node, street_log, game_pot, tree_pot, solver_id):
             return None
         action = _choose(node, entry, commits, tree_pot, game_pot)
         if action is None:
+            if entry["type"] == "bet" and not any(commits.values()):
+                return SizeMismatch(entry, round(100 * entry["commit_after"] / max(game_pot, 1)))
             return None
         p = node["p"]
         path.append((node, action))
@@ -138,7 +149,8 @@ class PostflopLibrary:
         self.live = live  # optional solver.live_solver.LiveSolver for turn/river
 
     def lookup(self, log, hero_seat, hero_cards, board, pot_now, current_bet,
-               hero_stack, eff_stack_bb, hand_id=None, street_pot=None, eff_stack=None):
+               hero_stack, eff_stack_bb, hand_id=None, street_pot=None, eff_stack=None,
+               resolve=False):
         """Return a GTOPanel advice dict, or None when there is no solved data.
 
         log: action log entries (dicts) for this hand, see GameClient._log_action.
@@ -186,7 +198,7 @@ class PostflopLibrary:
             if i < len(streets) - 1:
                 # Earlier street: walk the whole street to narrow ranges for the next one
                 walked = _walk(tree, street_log, game_pot, tree_pot, solver_id)
-                if walked is None or self.live is None or hand_id is None:
+                if walked is None or isinstance(walked, SizeMismatch) or self.live is None or hand_id is None:
                     return None
                 _, spath, _ = walked
                 if weights is None:
@@ -214,9 +226,28 @@ class PostflopLibrary:
                 tree, meta = res["tree"], res["meta"]
                 tree_pot, stack = float(meta["pot"]), float(meta["stack"])
                 source = f"TexasSolver · live {nxt} solve ({meta.get('seconds', '?')}s)"
+                live_req = (live_board, meta["pot"], meta["stack"], weights, nxt)
                 continue
             walked = _walk(tree, street_log, game_pot, tree_pot, solver_id)
-            if walked is None:
+            if isinstance(walked, SizeMismatch) and resolve and i > 0 and 5 <= walked.pct <= 300:
+                # A live street where the opponent bet a size the tree doesn't
+                # have (say 10% of the pot): solve it again with that size added.
+                board_l, pot_l, stack_l, weights_l, street_l = live_req
+                key = (hand_id, street_l, f"bet{walked.pct}")
+                status, res = self.live.request(key, board_l, pot_l, stack_l, weights_l, street_l,
+                                                extra_bet=walked.pct)
+                if status == "pending":
+                    return {"pending": True, "strategy": {}, "street": street_l,
+                            "hand_name": "".join(hero_cards),
+                            "source": f"TexasSolver · re-solving {street_l} for a {walked.pct}% bet..."}
+                if status != "ready":
+                    return None
+                tree, meta = res["tree"], res["meta"]
+                tree_pot, stack = float(meta["pot"]), float(meta["stack"])
+                source = (f"TexasSolver · live {street_l} solve with a {walked.pct}% bet "
+                          f"({meta.get('seconds', '?')}s)")
+                walked = _walk(tree, street_log, game_pot, tree_pot, solver_id)
+            if walked is None or isinstance(walked, SizeMismatch):
                 return None
             node, _, commits = walked
 

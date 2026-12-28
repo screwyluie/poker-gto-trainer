@@ -76,7 +76,9 @@ def make_library(live_solver):
     return PostflopLibrary(live=live_solver)
 
 
-def postflop_hint(library, engine, player, action_log) -> dict | None:
+def postflop_hint(library, engine, player, action_log, resolve=False) -> dict | None:
+    """resolve: allow re-solving a live street for an off-tree bet size (for
+    people, who wait for the result; bots decide right away and don't)."""
     """Solver hint from the pre-solved flops plus live turn/river solves."""
     try:
         state = engine.state
@@ -93,6 +95,7 @@ def postflop_hint(library, engine, player, action_log) -> dict | None:
             hand_id=state.hand_number,
             street_pot=state.pot - sum(p.current_bet for p in state.players),
             eff_stack=eff_chips,
+            resolve=resolve,
         )
         if hint and hint.get("ev") is not None:
             hint = {k: v for k, v in hint.items() if k != "ev"}

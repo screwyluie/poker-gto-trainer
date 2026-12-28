@@ -239,11 +239,34 @@ async def index(request: Request):
         return HTMLResponse("<h1>Not signed in</h1><p>Open this site through the proxy login.</p>",
                             status_code=401)
     page = STATIC_DIR / "index.html"
-    resp = FileResponse(page) if page.exists() else HTMLResponse("<p>UI not built yet.</p>")
+    if page.exists():
+        # Always re-check the page, and point it at the current app.js/app.css by
+        # content hash, so a browser never mixes a new page with an old script.
+        resp = HTMLResponse(_versioned_page(page), headers={"Cache-Control": "no-cache"})
+    else:
+        resp = HTMLResponse("<p>UI not built yet.</p>")
     expires = int(time.time()) + COOKIE_DAYS * 86400
     resp.set_cookie(COOKIE, _sign(user, expires), max_age=COOKIE_DAYS * 86400,
                     httponly=True, secure=not DEV, samesite="strict", path="/")
     return resp
+
+
+_page_cache: dict = {}
+
+
+def _versioned_page(page) -> str:
+    """index.html with ?v=<hash> on its own static files (cached until a file changes)."""
+    files = [page] + [STATIC_DIR / n for n in ("app.js", "app.css")]
+    key = tuple((f.stat().st_mtime_ns, f.stat().st_size) for f in files if f.exists())
+    if _page_cache.get("key") != key:
+        html = page.read_text(encoding="utf-8")
+        for name in ("app.js", "app.css"):
+            f = STATIC_DIR / name
+            if f.exists():
+                v = hashlib.sha1(f.read_bytes()).hexdigest()[:10]
+                html = html.replace(f'"/static/{name}"', f'"/static/{name}?v={v}"')
+        _page_cache.update(key=key, html=html)
+    return _page_cache["html"]
 
 
 @app.get("/api/me")

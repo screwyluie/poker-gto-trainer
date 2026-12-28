@@ -670,13 +670,13 @@ class PokerTable:
     # ---- hints -----------------------------------------------------------
 
     def _hint(self, player, available) -> dict | None:
-        return hints.gto_hint(self.engine, player, available, self._postflop_hint,
+        return hints.gto_hint(self.engine, player, available, lambda p: self._postflop_hint(p, resolve=True),
                               getattr(self, "opponents", None))
 
-    def _postflop_hint(self, player):
+    def _postflop_hint(self, player, resolve=False):
         if self._library is None:
             self._library = hints.make_library(self._live_solver())
-        return hints.postflop_hint(self._library, self.engine, player, self.action_log)
+        return hints.postflop_hint(self._library, self.engine, player, self.action_log, resolve)
 
     def _live_solver(self):
         if self._live is None and self._live_factory:

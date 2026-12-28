@@ -115,8 +115,21 @@ SOLVE_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("LIVE_SOLVES"
 SOLVER_THREADS = int(os.environ.get("SOLVER_THREADS", "0")) or None
 
 
+def live_sizes(street, extra_bet=None):
+    """Bet-size tree for a live solve starting on `street`.
+
+    extra_bet: a bet size (% of pot) to add on the first street, used to re-solve
+    when an opponent bet a size the normal tree doesn't have (e.g. 10% of the pot).
+    """
+    streets = ("turn", "river") if street == "turn" else ("river",)
+    sizes = {s: {k: (list(v) if isinstance(v, list) else v) for k, v in LIVE_SIZES[s].items()} for s in streets}
+    if extra_bet and extra_bet not in sizes[street]["bet"]:
+        sizes[street]["bet"] = sorted(sizes[street]["bet"] + [int(extra_bet)])
+    return sizes
+
+
 def solve(solver_dir, board, pot, stack, weights, street, threads=None,
-          accuracy=1.0, max_iter=100, timeout=300, proc_holder=None):
+          accuracy=1.0, max_iter=100, timeout=300, proc_holder=None, extra_bet=None):
     """Run one blocking solve. Returns {"meta": ..., "tree": compact tree} or None."""
     solver_dir = os.path.expanduser(solver_dir)
     exe = os.path.join(solver_dir, "build", "console_solver")
@@ -129,7 +142,7 @@ def solve(solver_dir, board, pot, stack, weights, street, threads=None,
     with tempfile.TemporaryDirectory() as tmp:
         out_json = os.path.join(tmp, "result.json")
         text = build_input(board, int(pot), int(stack), r_ip, r_oop, out_json,
-                           sizes={s: LIVE_SIZES[s] for s in (("turn", "river") if street == "turn" else ("river",))},
+                           sizes=live_sizes(street, extra_bet),
                            threads=threads,
                            accuracy=accuracy, max_iter=max_iter, dump_rounds=1)
         in_path = os.path.join(tmp, "input.txt")
@@ -180,7 +193,7 @@ class LiveSolver:
                 return "pending", None
         return "none", None
 
-    def request(self, key, board, pot, stack, weights, street):
+    def request(self, key, board, pot, stack, weights, street, extra_bet=None):
         """Start a solve for `key` unless one exists. Returns get(key)."""
         with self._lock:
             if key in self._results or key in self._running:
@@ -189,7 +202,7 @@ class LiveSolver:
                 holder = []
                 self._running[key] = holder
                 threading.Thread(target=self._run, daemon=True,
-                                 args=(key, board, pot, stack, weights, street, holder)).start()
+                                 args=(key, board, pot, stack, weights, street, holder, extra_bet)).start()
         return self.get(key)
 
     def cancel_except(self, hand_id):
@@ -207,12 +220,13 @@ class LiveSolver:
             for key in [k for k in self._results if k[0] != hand_id]:
                 del self._results[key]
 
-    def _run(self, key, board, pot, stack, weights, street, holder):
+    def _run(self, key, board, pot, stack, weights, street, holder, extra_bet=None):
         res = None
         with SOLVE_SLOTS:                       # wait for a free solve slot
             if not holder or holder[0] is not _CANCELLED:
                 try:
-                    res = solve(self.solver_dir, board, pot, stack, weights, street, proc_holder=holder)
+                    res = solve(self.solver_dir, board, pot, stack, weights, street, proc_holder=holder,
+                                extra_bet=extra_bet)
                 except Exception:
                     res = None
         with self._lock:
