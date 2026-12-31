@@ -274,6 +274,13 @@ function fmtActionShort(a) {
   return fmtAction(a).split(" ")[0];
 }
 
+// short money for tight spots: 950, 1.25k, 12.5k
+function fmtK(n) {
+  if (n < 1000) return String(n);
+  const k = n / 1000;
+  return (k < 10 ? +k.toFixed(2) : k < 100 ? +k.toFixed(1) : Math.round(k)) + "k";
+}
+
 function renderSeats() {
   const v = S.view, g = S.geo, table = $("table");
   const n = v.players.length;
@@ -312,7 +319,7 @@ function renderSeats() {
     else if (p.all_in) stack.innerHTML = '<span class="tag allin">ALL-IN</span>';
     else if (L.compact && p.bet > 0 && v.phase !== "runout")
       // compact seats: the bet sits in the plate, no loose chips around the table
-      stack.innerHTML = "$" + p.stack.toLocaleString() + ` <span class="pb">●$${p.bet.toLocaleString()}</span>`;
+      stack.innerHTML = "$" + p.stack.toLocaleString() + ` <span class="pb" title="$${p.bet.toLocaleString()}">●$${fmtK(p.bet)}</span>`;
     else stack.textContent = "$" + p.stack.toLocaleString();
     const act = el.querySelector(".act");
     const won = v.result && v.result.winnings ? v.result.winnings[p.seat] : null;
@@ -341,6 +348,39 @@ function renderSeats() {
   table.querySelectorAll(".bet:not([data-flying])").forEach((b) => { if (!bets.has(+b.dataset.seat)) b.remove(); });
 }
 
+// Compact plates: measure the widest a plate can get (two face-up cards, or the
+// hole cam's %, and a big stack with a bet) in this browser's own fonts, so phones
+// with wider text or a bigger font setting still get seats that don't overlap.
+function compactPlateW() {
+  const v = S.view, table = $("table");
+  const total = v.players.reduce((t, p) => t + (p.stack || 0) + (p.bet || 0), 0);
+  const name = v.players.reduce((a, p) => !p.is_you && (p.name || "").length > a.length ? p.name : a, "Bot8");
+  const cam = !!S.geo.cam;
+  const ck = [S.geo.W, S.geo.font, name, total, cam].join(":");
+  if (S.plateProbe && S.plateProbe.ck === ck) return S.plateProbe.w;
+  const had = table.classList.contains("compact");
+  table.classList.add("compact");
+  const stack = `$${total.toLocaleString()} <span class="pb">●$${fmtK(Math.min(total, 9990))}</span>`;   // e.g. "$9,000 ●$9.99k"
+  const tile = (t) => `<span class="mc red">${t}\uFE0E</span>`;
+  // two face-up cards, and the hole cam's % after them when the cam is on
+  const minis = [`<span class="mini">${tile("Q♥") + tile("Q♦")}</span>` + (cam ? '<span class="odds"><b>100%</b></span>' : "")];
+  let w = 0;
+  for (const m of minis) {
+    const el = document.createElement("div");
+    el.className = "seat";
+    el.style.cssText = "visibility:hidden;left:0;top:0";
+    el.innerHTML = `<div class="plate"><div class="nm"><div class="name">${esc(name)}</div>${m}</div>` +
+      `<div class="stack">${stack}</div></div>`;
+    table.appendChild(el);
+    w = Math.max(w, el.querySelector(".plate").offsetWidth);
+    el.remove();
+  }
+  if (!had) table.classList.remove("compact");
+  w = Math.max(w, 96);                       // the plates' min-width
+  S.plateProbe = { ck, w };
+  return w;
+}
+
 /* ---- fixed layout ----------------------------------------------------------
  * Seats, the middle block and every chip spot are worked out once per screen
  * size / table size, from fixed full-size boxes (both cards, longest labels, a
@@ -358,7 +398,7 @@ function nominal(you) {
     const plateW = Math.max(top, bottom) + 18;
     const plateH = f * 1.2 * 2 + 6 + 2 + 3;              // two lines (measured 34px at 11px)
     // position, dealer button and action sit in a row above the plate (16px)
-    return { w: Math.max(plateW, f * 0.62 * 7 + 18) / 2, h: (plateH + TAG_ROW) / 2 };
+    return { w: (Math.max(plateW, f * 0.62 * 7 + 18, compactPlateW() + 6)) / 2, h: (plateH + TAG_ROW) / 2 };
   }
   const cw = g.cardW * (you ? (g.youK || (s > 1 ? 1.15 : 1.25)) : 1);
   const cardsW = 2 * cw + 3 * s, cardsH = cw * 1.4;
@@ -397,24 +437,44 @@ const PORTRAIT_SLOTS = {
 const PORTRAIT_MID_Y = { 6: 48, 9: 45 };
 // 9 players on a phone: compact seats (no full-size card backs), placed so no
 // seat sits level with the board: the side seats are above or below it.
-const COMPACT_X_9 = [50, 15, 10, 10, 30, 70, 90, 90, 85];   // x% per seat, clockwise from you
-const COMPACT_X_6 = [50, 15, 15, 50, 85, 85];               // you, bottom-left, top x3, bottom-right
+const COMPACT_X_9 = [50, 15, 10, 10, 25, 75, 90, 90, 85];   // x% per seat, clockwise from you
+const COMPACT_X_6 = [50, 12, 15, 50, 85, 88];               // you, then clockwise around the table
 const TAG_ROW = 16;                      // compact seats: height of the tag row above the plate
 
-// 6 players: three across the top, the board, then you with one seat each side
-function compactRows6(g, seatH, midH, youH, badgeH) {
-  const spare = Math.max(0, g.H - (seatH + midH + youH)) / 3;
-  const rows = { top: seatH / 2 + spare / 2 };
-  rows.mid = seatH + spare + midH / 2;
+// 6 players, curving round the table: one seat top centre, one each side a little
+// lower, the board, one each side just above your Win bar, then you
+function compactRows6(g, seatH, midH, youH, seatW) {
+  const youTop = g.H - youH;
+  const slack = Math.max(0, youTop - (2 * seatH + midH));
+  // how much lower the upper sides sit; a whole seat lower if three won't fit side by side
+  const tight = 3 * seatW + 12 > g.W;
+  const drop = Math.min(tight ? seatH : seatH * 0.6, tight ? slack : slack * 0.35);
+  const spare = (slack - drop) / 4;
+  const rows = { top: seatH / 2 + spare };
+  rows.side = rows.top + drop;
+  rows.mid = rows.side + seatH / 2 + spare + midH / 2;
+  rows.lower = youTop - seatH / 2;                            // right above your Win bar
   rows.you = g.H - youH / 2;
-  rows.bottom = rows.you - youH / 2 + badgeH + seatH / 2 + 1;   // beside your cards, below your badge
   return rows;
 }
 
 // Rows from the top: top pair, upper sides, the board, lower sides, bottom sides
 // (level with your cards), and you. Each row gets its real height; spare height
 // is shared out between the gaps, so no seat ever sits level with the board.
-function compactRows(g, seatH, midH, youH, badgeH) {
+function compactRows(g, seatH, midH, youH, badgeH, aboveBadge) {
+  const youTop = g.H - youH;
+  if (aboveBadge) {
+    // narrow phones: the lower side seats would run into your Win bar, so the side
+    // column (top, upper, board, lower) all fits above it
+    const spare = Math.max(0, youTop - (4 * seatH + midH)) / 4;
+    const rows = { top: seatH / 2 + spare / 2 };
+    rows.upper = rows.top + seatH + spare;
+    rows.mid = rows.upper + seatH / 2 + spare + midH / 2;
+    rows.lower = rows.mid + midH / 2 + spare + seatH / 2;
+    rows.you = g.H - youH / 2;
+    rows.bottom = youTop + badgeH + seatH / 2 + 1;
+    return rows;
+  }
   const rows = { top: seatH / 2 };
   const need = 4 * seatH + midH;               // side column: top, upper, board, lower, bottom
   const spare = Math.max(0, g.H - Math.max(need, need - seatH + youH)) / 5;
@@ -447,15 +507,27 @@ function computeLayout() {
   let midY = slots ? g.H * PORTRAIT_MID_Y[n] / 100 : g.cy;
   if (compact) {
     // (the solver below pads the board block by a full gap on each side, seats by half)
-    const seatH = 2 * nominal(false).h + gap, youH = 2 * nominal(true).h + gap, midH = 2 * midNominal().h + 2 * gap;
+    const seatH = 2 * nominal(false).h + gap, youH = 2 * nominal(true).h + gap;
+    let midH = 2 * midNominal().h + 2 * gap;
     if (n === 9) {
-      const r = compactRows(g, seatH, midH, youH, nominal(true).badgeH);
+      // do the lower side seats reach your Win bar sideways? then they go above it,
+      // with the board made a little smaller if that's what it takes to fit
+      const sw = 2 * nominal(false).w + gap, yb = nominal(true);
+      const aboveBadge = Math.max(g.W * 0.10, sw / 2) + sw / 2 > g.W / 2 - yb.badgeW / 2;
+      if (aboveBadge) {
+        while (g.boardK > 0.8 && 4 * seatH + midH > g.H - youH) {
+          g.boardK = Math.round((g.boardK - 0.05) * 100) / 100;
+          midH = 2 * midNominal().h + 2 * gap;
+        }
+        document.documentElement.style.setProperty("--board-card-w", (g.cardW * g.boardK).toFixed(1) + "px");
+      }
+      const r = compactRows(g, seatH, midH, youH, yb.badgeH, aboveBadge);
       const ys = [r.you, r.bottom, r.lower, r.upper, r.top, r.top, r.upper, r.lower, r.bottom];
       slots = COMPACT_X_9.map((x, k) => [x, 100 * ys[k] / g.H]);
       midY = r.mid;
     } else {
-      const r = compactRows6(g, seatH, midH, youH, nominal(true).badgeH);
-      const ys = [r.you, r.bottom, r.top, r.top, r.top, r.bottom];
+      const r = compactRows6(g, seatH, midH, youH, 2 * nominal(false).w + gap);
+      const ys = [r.you, r.lower, r.side, r.top, r.side, r.lower];
       slots = COMPACT_X_6.map((x, k) => [x, 100 * ys[k] / g.H]);
       midY = r.mid;
     }
@@ -565,7 +637,7 @@ function renderMini(el, p) {
   let html = "";
   if (p.cards && !(p.out && !p.cards)) {
     html = p.cards.map((c) => {
-      const r = c[0] === "T" ? "10" : c[0], s = c.slice(-1);
+      const r = c[0], s = c.slice(-1);                 // "T" for ten keeps the plate narrow
       return `<span class="mc${s === "h" || s === "d" ? " red" : ""}">${r}${SUITS[s]}\uFE0E</span>`;
     }).join("");
   } else if (p.has_cards && p.in_hand) html = '<i class="mb"></i><i class="mb"></i>';
@@ -676,12 +748,12 @@ function renderOdds() {
     const cards = seatEl && seatEl.querySelector(".cards");
     if (!cards) continue;
     if (S.layout && S.layout.compact && !p.is_you) {
-      // compact seat: the hole cam's number goes in the plate, next to the card backs
+      // compact seat: the hole cam's % goes in the plate, after the cards
       const mini = seatEl.querySelector(".mini");
       if (!c || !mini || !mini.childElementCount) continue;
       const tag = document.createElement("span");
       tag.className = "odds";
-      tag.innerHTML = `👁<b style="color:${oddsColor(c[0], n)}">${Math.round(c[0] * 100)}%</b>`;
+      tag.innerHTML = `<b style="color:${oddsColor(c[0], n)}">${Math.round(c[0] * 100)}%</b>`;
       tag.title = "Hole cam: this player's real chance of winning";
       seatEl.querySelector(".nm").appendChild(tag);
       continue;
