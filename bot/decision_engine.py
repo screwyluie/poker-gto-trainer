@@ -407,7 +407,11 @@ def short_stack_advice(state, player, hand_name: str, position: str, detail: boo
         return None
     raisers = [p for p in others if p.current_bet > bb]
     players = len(state.seated_players()) if hasattr(state, "seated_players") else 6
-    info = {"eff_bb": eff_bb, "bb": bb}
+    biggest = max(others, key=lambda p: p.stack + p.current_bet)
+    covered = mine > biggest.stack + biggest.current_bet
+    # who sets the depth: us, or (when we cover everyone) the biggest other stack
+    info = {"eff_bb": eff_bb, "bb": bb, "you_cover": covered, "short_name": None if not covered else
+            (biggest.name if len(others) == 1 else "the other stacks")}
     if not raisers:
         if position == "BB" or state.current_bet > bb:
             return None

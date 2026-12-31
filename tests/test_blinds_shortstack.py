@@ -137,3 +137,21 @@ def test_facing_open_calls_reshoves_or_folds():
 def test_no_bust_margin_when_covering_the_opener():
     args = ("Q9o", "CO", 40, 140, 125, 10)
     assert reshove_advice(*args, can_bust=False)["all_in"] >= reshove_advice(*args)["all_in"]
+
+
+def test_advice_says_whose_stack_is_short():
+    """Covering a tiny stack: the advice names the opponent, not 'short stack'."""
+    from web.core import hints
+    t = Table(num_players=2, stack_bb=100)
+    t.set_blinds(250, 500)
+    for p, s in zip(t.state.players, (8176, 824)):
+        p.stack = s
+    st = t.start_hand()
+    me = st.get_player_at_seat(st.current_seat)
+    if me.stack + me.current_bet < 5000:                  # make sure we're the big stack
+        for p, s in zip(t.state.players, (824, 8176)):
+            p.stack = s
+        st = t.start_hand()
+        me = st.get_player_at_seat(st.current_seat)
+    h = hints.gto_hint(t, me, t.get_available_actions(), lambda p: None)
+    assert "effective" in h["source"] and "Short stack" not in h["source"]

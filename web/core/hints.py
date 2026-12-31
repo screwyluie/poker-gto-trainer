@@ -31,8 +31,11 @@ def gto_hint(engine, player, available, postflop_hint, model=None) -> dict | Non
             advice, info = short
             names = {"all_in": "all-in", "raise": "raise to 2bb"}
             strategy = {names.get(a, a): f for a, f in advice.items() if f > 0}
+            depth = (f"{info['eff_bb']:.0f}bb effective ({info['short_name']} can only put in "
+                     f"{info['eff_bb']:.1f}bb, so that's all that's at stake)" if info.get("you_cover")
+                     else f"Short stack ({info['eff_bb']:.0f}bb)")
             if info["kind"] == "open":
-                why = (f"Short stack ({info['eff_bb']:.0f}bb): play the top ~{info['width']:.0f}% from here, "
+                why = (f"{depth}: play the top ~{info['width']:.0f}% from here, "
                        + ("all-in or fold" if info["eff_bb"] <= 8 else
                           "raise small; all-in only with the strongest" if info["eff_bb"] <= 12 else "raise small"))
             else:
