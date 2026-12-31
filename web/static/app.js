@@ -267,6 +267,13 @@ function fmtAction(a) {
   return a[0].toUpperCase() + a.slice(1);
 }
 
+// one word for the compact corner tag: "Raise", "Call", "Fold", "All-in"
+function fmtActionShort(a) {
+  if (!a) return "";
+  if (/^all[-_]in/.test(a)) return "All-in";
+  return fmtAction(a).split(" ")[0];
+}
+
 function renderSeats() {
   const v = S.view, g = S.geo, table = $("table");
   const n = v.players.length;
@@ -274,6 +281,8 @@ function renderSeats() {
   const bets = new Set();
   const pending = [];
   const L = computeLayout();
+  table.classList.toggle("compact", !!L.compact);
+  table.classList.toggle("short", !!g.short);
   const mid = $("center");
   mid.style.left = g.cx + "px"; mid.style.top = L.midY + "px";
   S.midY = L.midY;
@@ -283,7 +292,7 @@ function renderSeats() {
       el = document.createElement("div");
       el.className = "seat";
       el.innerHTML = '<div class="oddsrow"></div><div class="cards"></div><div class="plate"><span class="pos"></span><span class="dbtn">D</span>' +
-        '<div class="name"></div><div class="stack"></div></div><div class="act"></div>';
+        '<div class="nm"><div class="name"></div><span class="mini"></span></div><div class="stack"></div></div><div class="act"></div>';
       table.appendChild(el);
       S.seatEls[p.seat] = el;
     }
@@ -301,15 +310,19 @@ function renderSeats() {
     const stack = el.querySelector(".stack");
     if (p.out) stack.innerHTML = '<span class="tag out">OUT</span>';
     else if (p.all_in) stack.innerHTML = '<span class="tag allin">ALL-IN</span>';
+    else if (L.compact && p.bet > 0 && v.phase !== "runout")
+      // compact seats: the bet sits in the plate, no loose chips around the table
+      stack.innerHTML = "$" + p.stack.toLocaleString() + ` <span class="pb">●$${p.bet.toLocaleString()}</span>`;
     else stack.textContent = "$" + p.stack.toLocaleString();
     const act = el.querySelector(".act");
     const won = v.result && v.result.winnings ? v.result.winnings[p.seat] : null;
     act.classList.toggle("won", !!won);
-    act.innerHTML = won ? `🏆 +$${won.toLocaleString()}`
-      : v.to_act === p.seat && p.is_bot ? '<span class="thinking">thinking…</span>'
-      : (p.in_hand || p.folded ? esc(fmtAction(p.last_action)) : "");
+    const tag = L.compact && !p.is_you;       // compact: a small corner tag, amount is in the plate
+    act.innerHTML = won ? (tag ? `🏆+${won.toLocaleString()}` : `🏆 +$${won.toLocaleString()}`)
+      : v.to_act === p.seat && p.is_bot ? `<span class="thinking">${tag ? "…" : "thinking…"}</span>`
+      : (p.in_hand || p.folded ? esc(tag ? fmtActionShort(p.last_action) : fmtAction(p.last_action)) : "");
     renderSeatCards(el, p);
-    if (p.bet > 0 && v.phase !== "runout") pending.push({ p, el, pt });
+    if (p.bet > 0 && v.phase !== "runout" && !L.compact) pending.push({ p, el, pt });
   }
   for (const { p, pt } of pending) {
     bets.add(p.seat);
@@ -336,20 +349,42 @@ function renderSeats() {
 
 function nominal(you) {
   const g = S.geo, s = g.big, f = g.font;
-  const cw = g.cardW * (you ? (s > 1 ? 1.15 : 1.25) : 1);
+  if (g.compact && !you) {
+    // compact seat: "Bot4 ▮▮" over "$1,000" in one small plate, action label below
+    const tile = 11 * 0.62 * 3 + 6;                     // a face-up mini card, "10♥"
+    // name + two mini cards face up, or two backs plus the hole cam's "👁23%"
+    const top = Math.max(f * 0.62 * 4 + 2 * tile + 4, f * 0.62 * 4 + 2 * 10 + 30 + 12);
+    const bottom = f * 0.62 * 13;                       // "$1,000 ●$1,000": stack plus bet
+    const plateW = Math.max(top, bottom) + 18 + 10;        // + the action tag's overhang
+    const plateH = f * 1.2 * 2 + 6 + 2 + 3;              // two lines (measured 34px at 11px)
+    // position badge and action tag both sit on the top edge, 8px above it
+    return { w: Math.max(plateW, f * 0.62 * 7 + 18) / 2, h: (plateH + 2 * 8) / 2 };
+  }
+  const cw = g.cardW * (you ? (g.youK || (s > 1 ? 1.15 : 1.25)) : 1);
   const cardsW = 2 * cw + 3 * s, cardsH = cw * 1.4;
   const plateW = Math.max(g.cardW * 1.9, f * 0.6 * 7) + 18 * s + 2;      // "$1,000" fits
   const plateH = f * 1.2 * 2 + 6 * s + 2;
-  const actH = 11 * s * 1.45;                      // action label: short, may overhang a little
   const w = Math.max(cardsW, plateW);
-  const h = cardsH + plateH + actH + 9 * s + (you ? 19 * s + 3 : 0);
-  return { w: w / 2, h: h / 2 };
+  if (!g.compact) {
+    // every layout except the compact one: as before, plus room so your own
+    // action label isn't cut off at the bottom of the table
+    const actH = 11 * s * 1.45;                    // action label: short, may overhang a little
+    return { w: w / 2, h: (cardsH + plateH + actH + 9 * s + (you ? 19 * s + 9 : 0)) / 2 };
+  }
+  // compact layout, your seat: action label can become the larger "🏆 +$1,234";
+  // the Win badge sits above your cards, up to two lines (the hole cam adds one),
+  // as wide as "Win 44% tie 4% · need 40%" (the $ detail is hidden on phones)
+  const actH = Math.max(11 * s * 1.45, (f + 1) * 1.45) + 2;
+  const badgeW = f * 0.6 * 27 + 16 * s;
+  const badgeH = (g.cam ? 2 : 1) * 17 * s + 4;
+  const h = cardsH + plateH + actH + 9 * s + badgeH + 6;
+  return { w: w / 2, h: h / 2, badgeW, badgeH };
 }
 
 function midNominal() {
-  const g = S.geo, s = g.big, f = g.font, bw = g.cardW;
+  const g = S.geo, s = g.big, f = g.font, bw = g.cardW * (g.boardK || 1);
   const boardW = 5 * bw + 4 * bw * 0.08, boardH = bw * 1.4;
-  const streetsH = 10 * s * 1.25 + 4 * s + 2, potH = ((f + 2) * 1.25 + 6 * s + 2) * 1.8;
+  const streetsH = g.short ? 0 : 10 * s * 1.25 + 4 * s + 2, potH = ((f + 2) * 1.25 + 6 * s + 2) * 1.8;
   return { w: Math.max(boardW, bw * 6) / 2, h: (streetsH + potH + boardH + 12) / 2 };
 }
 
@@ -360,14 +395,53 @@ const PORTRAIT_SLOTS = {
   9: [[50, 90], [19, 76], [11, 53], [13, 28], [32, 8], [68, 8], [87, 28], [89, 53], [81, 76]],
 };
 const PORTRAIT_MID_Y = { 6: 48, 9: 45 };
+// 9 players on a phone: compact seats (no full-size card backs), placed so no
+// seat sits level with the board: the side seats are above or below it.
+const COMPACT_X_9 = [50, 15, 10, 10, 30, 70, 90, 90, 85];   // x% per seat, clockwise from you
+
+// Rows from the top: top pair, upper sides, the board, lower sides, bottom sides
+// (level with your cards), and you. Each row gets its real height; spare height
+// is shared out between the gaps, so no seat ever sits level with the board.
+function compactRows(g, seatH, midH, youH, badgeH) {
+  const rows = { top: seatH / 2 };
+  const need = 4 * seatH + midH;               // side column: top, upper, board, lower, bottom
+  const spare = Math.max(0, g.H - Math.max(need, need - seatH + youH)) / 5;
+  rows.upper = rows.top + seatH + spare;
+  rows.mid = rows.upper + seatH / 2 + spare + midH / 2;
+  rows.lower = rows.mid + midH / 2 + spare + seatH / 2;
+  rows.you = g.H - youH / 2;
+  // the bottom side seats sit beside your cards, below your (wide) Win badge
+  rows.bottom = Math.max(rows.lower + seatH + spare, rows.you - youH / 2 + badgeH + seatH / 2 + 1);
+  return rows;
+}
+const COMPACT_BOARD = 1.2;               // board cards this much bigger when seats are compact
 
 function computeLayout() {
   const v = S.view, g = S.geo, n = v.players.length;
-  const key = [g.W, g.H, n, v.you.seat, g.big].join(":");
+  const key = [g.W, g.H, n, v.you.seat, g.big, !!(v.you && v.you.hole_cam)].join(":");
   if (S.layout && S.layout.key === key) return S.layout;
   const gap = 6;
-  const slots = !g.landscape && PORTRAIT_SLOTS[n];
-  const C = { x: g.cx, y: slots ? g.H * PORTRAIT_MID_Y[n] / 100 : g.cy, ...midNominal() };
+  const compact = !g.landscape && n === 9;
+  g.compact = compact;
+  // short phones (table area under ~560px) get a normal-size board and smaller
+  // cards for you, so the side seats still clear the board
+  const short = compact && g.H < 560;
+  g.short = short;                         // also hides the street markers (the board shows the street)
+  g.cam = !!(v.you && v.you.hole_cam);
+  g.boardK = compact ? (short ? 1.0 : COMPACT_BOARD) : 1;
+  g.youK = short ? 1.1 : null;
+  document.documentElement.style.setProperty("--board-card-w", (g.cardW * g.boardK).toFixed(1) + "px");
+  let slots = !g.landscape && PORTRAIT_SLOTS[n];
+  let midY = slots ? g.H * PORTRAIT_MID_Y[n] / 100 : g.cy;
+  if (compact) {
+    // (the solver below pads the board block by a full gap on each side, seats by half)
+    const seatH = 2 * nominal(false).h + gap, youH = 2 * nominal(true).h + gap, midH = 2 * midNominal().h + 2 * gap;
+    const r = compactRows(g, seatH, midH, youH, nominal(true).badgeH);
+    const ys = [r.you, r.bottom, r.lower, r.upper, r.top, r.top, r.upper, r.lower, r.bottom];
+    slots = COMPACT_X_9.map((x, k) => [x, 100 * ys[k] / g.H]);
+    midY = r.mid;
+  }
+  const C = { x: g.cx, y: midY, ...midNominal() };
   C.w += gap; C.h += gap;
   const yLim = g.ry * 0.45, midY0 = C.y;
   const me = v.you.seat ?? 0;
@@ -375,8 +449,11 @@ function computeLayout() {
     const k = (p.seat - me + n) % n;
     const pt = slots ? { x: g.W * slots[k][0] / 100, y: g.H * slots[k][1] / 100 } : seatPoint(p.seat);
     const nb = nominal(p.seat === v.you.seat);
-    return { seat: p.seat, x: pt.x, y: pt.y, w: nb.w + gap / 2, h: nb.h + gap / 2 };
+    return { seat: p.seat, x: pt.x, y: pt.y, w: nb.w + gap / 2, h: nb.h + gap / 2,
+             badgeW: nb.badgeW, badgeH: nb.badgeH };
   });
+  // your Win badge is wider than your cards: keep seats out of it too
+  const badgeRect = (b) => ({ l: b.x - b.badgeW / 2, r: b.x + b.badgeW / 2, t: b.y - b.h, b: b.y - b.h + b.badgeH });
   const fitsX = (b, x) => x >= b.w - 0.5 && x <= g.W - b.w + 0.5;
   const fitsY = (b, y) => y >= b.h - 0.5 && y <= g.H - b.h + 0.5;
   const clamp = (b) => { b.x = Math.max(b.w, Math.min(g.W - b.w, b.x)); b.y = Math.max(b.h, Math.min(g.H - b.h, b.y)); };
@@ -384,17 +461,28 @@ function computeLayout() {
     let moved = false;
     for (const b of boxes) {                       // seat vs the middle block
       const px = C.w + b.w - Math.abs(b.x - C.x), py = C.h + b.h - Math.abs(b.y - C.y);
-      if (px > 0 && py > 0) {
+      if (px > 0.5 && py > 0.5) {         // ignore sub-pixel touches (they'd make it creep)
         const sx = b.x >= C.x ? 1 : -1, sy = b.y >= C.y ? 1 : -1;
         if (px <= py && fitsX(b, b.x + sx * px)) b.x += sx * px;
         else { b.y += sy * py * 0.75; C.y -= sy * py * 0.25; }
         moved = true;
       }
     }
+    const youBox = compact && boxes.find((b) => b.badgeW);   // (other layouts have room already)
+    if (youBox) for (const b of boxes) {                   // seat vs your Win badge
+      if (b === youBox) continue;
+      const r = badgeRect(youBox);
+      const px = Math.min(r.r, b.x + b.w) - Math.max(r.l, b.x - b.w), py = Math.min(r.b, b.y + b.h) - Math.max(r.t, b.y - b.h);
+      if (px > 0.5 && py > 0.5) {
+        const sx = b.x >= youBox.x ? 1 : -1;
+        if (fitsX(b, b.x + sx * px)) b.x += sx * px; else b.y -= py;
+        moved = true;
+      }
+    }
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {   // seat vs seat
       const a = boxes[i], b = boxes[j];
       const px = a.w + b.w - Math.abs(a.x - b.x), py = a.h + b.h - Math.abs(a.y - b.y);
-      if (px <= 0 || py <= 0) continue;
+      if (px <= 0.5 || py <= 0.5) continue;
       const sx = a.x <= b.x ? -1 : 1, sy = a.y <= b.y ? -1 : 1;
       const xRoom = fitsX(a, a.x + sx * px / 2) && fitsX(b, b.x - sx * px / 2);
       const yRoom = fitsY(a, a.y + sy * py / 2) && fitsY(b, b.y - sy * py / 2);
@@ -412,9 +500,11 @@ function computeLayout() {
   const rect = (b) => ({ l: b.x - b.w, r: b.x + b.w, t: b.y - b.h, b: b.y + b.h });
   const mid = rect(C);
   const seatRects = boxes.map(rect);
+  boxes.filter((b) => b.badgeW).forEach((b) => seatRects.push(badgeRect(b)));
   const placed = [];
   const chips = {};
   boxes.forEach((b, i) => {
+    if (compact) return;                             // compact: every bet shows in its plate
     const own = seatRects[i];
     const blocked = [mid, ...seatRects.filter((_, j) => j !== i), ...placed];
     const area = (x, y) => {
@@ -433,7 +523,7 @@ function computeLayout() {
       const tx = Math.abs(dxu) > 1e-6 ? (b.w + cw / 2) / Math.abs(dxu) : Infinity;
       const ty = Math.abs(dyu) > 1e-6 ? (b.h + ch / 2) / Math.abs(dyu) : Infinity;
       const t0 = Math.min(tx, ty);
-      for (const t of [t0 + 6, t0 + 3, t0, t0 + 12, t0 + 20]) {
+      for (const t of [t0 + 6, t0 + 3, t0, t0 + 12, t0 + 20, t0 + 30, t0 + 42]) {
         const x = b.x + dxu * t, y = b.y + dyu * t, a = area(x, y);
         if (a < bestA) { bestA = a; best = { x, y }; }
         if (a === 0) break;
@@ -445,13 +535,35 @@ function computeLayout() {
   });
   const seats = {};
   for (const b of boxes) seats[b.seat] = { x: b.x, y: b.y };
-  S.layout = { key, seats, chips, midY: C.y };
+  S.layout = { key, seats, chips, midY: C.y, compact };
   return S.layout;
+}
+
+function renderMini(el, p) {
+  // compact seats: two tiny card backs while in the hand, the real cards as small
+  // text tiles when they're shown (showdown, hole cam)
+  const mini = el.querySelector(".mini");
+  let html = "";
+  if (p.cards && !(p.out && !p.cards)) {
+    html = p.cards.map((c) => {
+      const r = c[0] === "T" ? "10" : c[0], s = c.slice(-1);
+      return `<span class="mc${s === "h" || s === "d" ? " red" : ""}">${r}${SUITS[s]}\uFE0E</span>`;
+    }).join("");
+  } else if (p.has_cards && p.in_hand) html = '<i class="mb"></i><i class="mb"></i>';
+  if (mini.dataset.html !== html) { mini.innerHTML = html; mini.dataset.html = html; }
+  mini.classList.toggle("faded", !!p.folded);
 }
 
 function renderSeatCards(el, p) {
   const box = el.querySelector(".cards");
   const v = S.view;
+  if (S.layout && S.layout.compact && !p.is_you) {
+    if (box.childElementCount) { box.innerHTML = ""; box.dataset.state = "none"; }
+    renderMini(el, p);
+    return;
+  }
+  const mini = el.querySelector(".mini");
+  if (mini && mini.childElementCount) { mini.innerHTML = ""; mini.dataset.html = ""; }
   let want;                                   // what to show: [codes or null], faceUp flags
   if (p.out && !p.cards) want = null;
   else if (p.cards) want = { codes: p.cards, up: true };
@@ -492,7 +604,7 @@ function renderSeatCards(el, p) {
 }
 
 function sizeYou(box) {
-  const k = S.geo.big > 1 ? 1.15 : 1.25;
+  const k = S.geo.youK || (S.geo.big > 1 ? 1.15 : 1.25);
   box.style.setProperty("--card-w", (S.geo.cardW * k).toFixed(1) + "px");
   box.style.setProperty("--card-h", (S.geo.cardW * k * 1.4).toFixed(1) + "px");
 }
@@ -543,7 +655,19 @@ function renderOdds() {
     if (!k && !c) continue;
     const seatEl = S.seatEls[p.seat];
     const cards = seatEl && seatEl.querySelector(".cards");
-    if (!cards || !cards.childElementCount) continue;
+    if (!cards) continue;
+    if (S.layout && S.layout.compact && !p.is_you) {
+      // compact seat: the hole cam's number goes in the plate, next to the card backs
+      const mini = seatEl.querySelector(".mini");
+      if (!c || !mini || !mini.childElementCount) continue;
+      const tag = document.createElement("span");
+      tag.className = "odds";
+      tag.innerHTML = `👁<b style="color:${oddsColor(c[0], n)}">${Math.round(c[0] * 100)}%</b>`;
+      tag.title = "Hole cam: this player's real chance of winning";
+      seatEl.querySelector(".nm").appendChild(tag);
+      continue;
+    }
+    if (!cards.childElementCount) continue;
     const box = p.is_you ? seatEl.querySelector(".oddsrow") : cards;
     const parts = [];
     if (k) {
