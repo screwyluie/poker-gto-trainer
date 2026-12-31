@@ -355,10 +355,10 @@ function nominal(you) {
     // name + two mini cards face up, or two backs plus the hole cam's "👁23%"
     const top = Math.max(f * 0.62 * 4 + 2 * tile + 4, f * 0.62 * 4 + 2 * 10 + 30 + 12);
     const bottom = f * 0.62 * 13;                       // "$1,000 ●$1,000": stack plus bet
-    const plateW = Math.max(top, bottom) + 18 + 10;        // + the action tag's overhang
+    const plateW = Math.max(top, bottom) + 18;
     const plateH = f * 1.2 * 2 + 6 + 2 + 3;              // two lines (measured 34px at 11px)
-    // position badge and action tag both sit on the top edge, 8px above it
-    return { w: Math.max(plateW, f * 0.62 * 7 + 18) / 2, h: (plateH + 2 * 8) / 2 };
+    // position, dealer button and action sit in a row above the plate (16px)
+    return { w: Math.max(plateW, f * 0.62 * 7 + 18) / 2, h: (plateH + TAG_ROW) / 2 };
   }
   const cw = g.cardW * (you ? (g.youK || (s > 1 ? 1.15 : 1.25)) : 1);
   const cardsW = 2 * cw + 3 * s, cardsH = cw * 1.4;
@@ -398,6 +398,18 @@ const PORTRAIT_MID_Y = { 6: 48, 9: 45 };
 // 9 players on a phone: compact seats (no full-size card backs), placed so no
 // seat sits level with the board: the side seats are above or below it.
 const COMPACT_X_9 = [50, 15, 10, 10, 30, 70, 90, 90, 85];   // x% per seat, clockwise from you
+const COMPACT_X_6 = [50, 15, 15, 50, 85, 85];               // you, bottom-left, top x3, bottom-right
+const TAG_ROW = 16;                      // compact seats: height of the tag row above the plate
+
+// 6 players: three across the top, the board, then you with one seat each side
+function compactRows6(g, seatH, midH, youH, badgeH) {
+  const spare = Math.max(0, g.H - (seatH + midH + youH)) / 3;
+  const rows = { top: seatH / 2 + spare / 2 };
+  rows.mid = seatH + spare + midH / 2;
+  rows.you = g.H - youH / 2;
+  rows.bottom = rows.you - youH / 2 + badgeH + seatH / 2 + 1;   // beside your cards, below your badge
+  return rows;
+}
 
 // Rows from the top: top pair, upper sides, the board, lower sides, bottom sides
 // (level with your cards), and you. Each row gets its real height; spare height
@@ -421,7 +433,7 @@ function computeLayout() {
   const key = [g.W, g.H, n, v.you.seat, g.big, !!(v.you && v.you.hole_cam)].join(":");
   if (S.layout && S.layout.key === key) return S.layout;
   const gap = 6;
-  const compact = !g.landscape && n === 9;
+  const compact = !g.landscape && (n === 9 || n === 6);
   g.compact = compact;
   // short phones (table area under ~560px) get a normal-size board and smaller
   // cards for you, so the side seats still clear the board
@@ -436,10 +448,17 @@ function computeLayout() {
   if (compact) {
     // (the solver below pads the board block by a full gap on each side, seats by half)
     const seatH = 2 * nominal(false).h + gap, youH = 2 * nominal(true).h + gap, midH = 2 * midNominal().h + 2 * gap;
-    const r = compactRows(g, seatH, midH, youH, nominal(true).badgeH);
-    const ys = [r.you, r.bottom, r.lower, r.upper, r.top, r.top, r.upper, r.lower, r.bottom];
-    slots = COMPACT_X_9.map((x, k) => [x, 100 * ys[k] / g.H]);
-    midY = r.mid;
+    if (n === 9) {
+      const r = compactRows(g, seatH, midH, youH, nominal(true).badgeH);
+      const ys = [r.you, r.bottom, r.lower, r.upper, r.top, r.top, r.upper, r.lower, r.bottom];
+      slots = COMPACT_X_9.map((x, k) => [x, 100 * ys[k] / g.H]);
+      midY = r.mid;
+    } else {
+      const r = compactRows6(g, seatH, midH, youH, nominal(true).badgeH);
+      const ys = [r.you, r.bottom, r.top, r.top, r.top, r.bottom];
+      slots = COMPACT_X_6.map((x, k) => [x, 100 * ys[k] / g.H]);
+      midY = r.mid;
+    }
   }
   const C = { x: g.cx, y: midY, ...midNominal() };
   C.w += gap; C.h += gap;
