@@ -594,8 +594,13 @@ class PokerTable:
         return {"hand": r["hand"], "decisions": r.get("decisions", [])} if r else None
 
     def _made_for(self, mine: int | None, visible: dict[int, list[str]]) -> dict | None:
-        """Your best hand on the board that's showing, and what you're drawing to."""
-        if mine is None or self._phase == "idle" or not visible.get(mine):
+        """Your best hand on the board that's showing, and what you're drawing to.
+        Only while you're still in a live hand: once you fold or it ends, the hand
+        breakdown covers it."""
+        if mine is None or self._phase in ("idle", "between") or not visible.get(mine):
+            return None
+        me = self.engine.state.get_player_at_seat(mine)
+        if not me.is_active or self.engine.state.is_hand_over:
             return None
         try:
             return hand_and_draws(visible[mine], self._board())

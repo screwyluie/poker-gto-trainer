@@ -914,9 +914,12 @@ function isDesktop() { return DESKTOP.matches; }
 
 function renderHint() {
   const panel = $("hintpanel");
-  panel.classList.toggle("hidden", !S.hints && !S.draws && !isDesktop());
+  // your hand only shows while you're in a live hand (the server stops sending it
+  // once you fold or the hand ends)
+  const made = !!(S.draws && S.view && S.view.started && S.view.you && S.view.you.made);
+  panel.classList.toggle("hidden", !S.hints && !made && !isDesktop());
   $("advsec").classList.toggle("hidden", !S.hints);
-  $("madesec").classList.toggle("hidden", !S.draws);
+  $("madesec").classList.toggle("hidden", !made);
   $("b-hints").classList.toggle("on", S.hints);
   $("b-draws").classList.toggle("on", S.draws);
   renderMade();
@@ -983,7 +986,7 @@ function renderMade() {
   const box = $("made");
   if (!S.draws) return;
   const v = S.view, m = v && v.started && v.you ? v.you.made : null;
-  if (!m) { box.innerHTML = '<div class="nodata">Waiting for the deal…</div>'; return; }
+  if (!m) { box.innerHTML = ""; return; }
   const n = (v.board || []).length;
   let html = `<div class="mk-now"><b style="color:${HAND_COLORS[m.cat] || "#cbd5e1"}">${esc(m.hand)}</b>` +
     (m.board_plays ? '<span class="mk-note">all on the board</span>' : "") + "</div>";
