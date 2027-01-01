@@ -61,12 +61,14 @@ button:disabled { cursor: default; opacity: .45; }
 /* your hand and draws */
 #made .mk-now { font-size: 15px; margin-bottom: 6px; }
 #made .mk-note { margin-left: 8px; color: var(--muted); font-size: 12px; font-style: italic; }
-#made .mk-draws { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-#made .mk-lbl { color: var(--muted); font-size: 12px; margin-right: 2px; }
-#made .dchip { background: #141b29; border: 1px solid var(--line); border-radius: 12px; padding: 1px 8px; font-size: 12px; font-weight: 700; white-space: nowrap; }
-#made .dchip b { color: #e2e8f0; }
-#made .dchip.bd { opacity: .65; }
-#made .dchip i { color: var(--muted); font-weight: 400; font-size: 11px; }
+#made .mk-title { color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin: 8px 0 4px; }
+#made .mk-title span { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 4px; }
+#made .mk-draws { display: flex; flex-direction: column; gap: 3px; }
+#made .drow { display: flex; align-items: center; gap: 8px; background: #141b29; border-radius: 6px; padding: 3px 8px; font-size: 13px; font-weight: 700; }
+#made .drow .dp { margin-left: auto; color: #e2e8f0; font-variant-numeric: tabular-nums; }
+#made .drow .dbd { color: var(--muted); font-weight: 400; font-style: italic; font-size: 11px; }
+#made .drow.bd { opacity: .7; }
+#made .mk-none { color: var(--muted); font-size: 12px; margin-top: 4px; }
 /* hand breakdown */
 #hands .hb-board { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 8px; flex-wrap: wrap; }
 #hands .hb { padding: 6px 8px; border-radius: 8px; background: #141b29; border: 1px solid transparent; margin-bottom: 6px; }
@@ -97,7 +99,9 @@ button:disabled { cursor: default; opacity: .45; }
   #advsec:not(.hidden) + #madesec:not(.hidden) { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
   #hintpanel #madesec h3 { display: none; }
   #made .mk-now { font-size: 13px; margin-bottom: 3px; }
-  #made .dchip { font-size: 11px; padding: 0 6px; }
+  #made .mk-title { margin: 3px 0 2px; font-size: 11px; }
+  #made .mk-draws { flex-direction: row; flex-wrap: wrap; gap: 3px 6px; }
+  #made .drow { font-size: 11px; padding: 1px 6px; gap: 5px; }
   #advsec.hidden + #madesec #made { padding-right: 0; }
   #hintpanel .hand { font-size: 13px; display: inline; margin-right: 6px; }
   #hintpanel .src { font-size: 11px; display: inline; }

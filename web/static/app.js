@@ -989,15 +989,19 @@ function renderMade() {
   if (!m) { box.innerHTML = ""; return; }
   const n = (v.board || []).length;
   let html = `<div class="mk-now"><b style="color:${HAND_COLORS[m.cat] || "#cbd5e1"}">${esc(m.hand)}</b>` +
-    (m.board_plays ? '<span class="mk-note">all on the board</span>' : "") + "</div>";
+    (m.board_plays ? '<span class="mk-note">on the board</span>' : "") + "</div>";
+  const pct = (p) => p < 1 ? "<1%" : (p < 10 ? p.toFixed(1) : Math.round(p)) + "%";
   if (n >= 3 && n < 5) {
+    html += `<div class="mk-title">Drawing to <span>${n === 3 ? "by the river" : "on the river"}</span></div>`;
     html += m.draws.length
-      ? '<div class="mk-draws"><span class="mk-lbl">Drawing to</span>' + m.draws.map((d) =>
-          `<span class="dchip${d.backdoor ? " bd" : ""}" title="${d.backdoor ? "Needs both the turn and the river" : "Chance to make it by the river"}">` +
-          `<span style="color:${HAND_COLORS[d.cat] || "#cbd5e1"}">${esc(d.name)}</span> <b>${d.pct}%</b>${d.backdoor ? " <i>backdoor</i>" : ""}</span>`).join("") + "</div>"
-      : '<div class="mk-draws"><span class="mk-lbl">No better hand likely</span></div>';
+      ? '<div class="mk-draws">' + m.draws.map((d) =>
+          `<div class="drow${d.backdoor ? " bd" : ""}" title="Chance to make at least this hand by the river` +
+          `${d.backdoor ? " (needs both the turn and the river)" : ""}">` +
+          `<span class="dn" style="color:${HAND_COLORS[d.cat] || "#cbd5e1"}">${esc(d.name)}</span>` +
+          `${d.backdoor ? '<span class="dbd">backdoor</span>' : ""}<span class="dp">${pct(d.pct)}</span></div>`).join("") + "</div>"
+      : '<div class="mk-none">Nothing better to draw to</div>';
   } else if (n === 0) {
-    html += '<div class="mk-draws"><span class="mk-lbl">Draws show from the flop</span></div>';
+    html += '<div class="mk-none">Draws show from the flop</div>';
   }
   box.innerHTML = html;
 }

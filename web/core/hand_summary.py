@@ -125,7 +125,10 @@ _RANKS, _SUITS = "23456789TJQKA", "shdc"
 _FULL_DECK = [r + s for r in _RANKS for s in _SUITS]
 DRAW_NAME = ["Royal Flush", "Straight Flush", "Quads", "Full House", "Flush", "Straight", "Trips", "Two Pair",
              "Pair", "High Card"]
-MIN_SHOW = 0.02          # don't list long shots under 2%
+MIN_SHOW = 0.005         # don't list real long shots (under half a percent)
+# hand families: within one, only the best hand a run-out makes counts (trips inside a
+# full house isn't a second thing to hit); flushes, straights and paired hands are separate
+FAMILIES = ({0, 1, 4}, {5}, {2, 3, 6, 7, 8})
 _draw_cache: dict = {}
 
 
@@ -176,7 +179,7 @@ def _made(cards: list[str], hole: list[str]) -> set[int]:
             out.add(3)
     # one hand per family: trips inside a full house isn't a second thing to hit
     keep = set()
-    for fam in ({0, 1, 4}, {5}, {2, 3, 6, 7, 8}):
+    for fam in FAMILIES:
         got = out & fam
         if got:
             keep.add(min(got))
@@ -196,7 +199,8 @@ def hand_and_draws(hole: list[str], board: list[str]) -> dict | None:
     if key in _draw_cache:
         return _draw_cache[key]
     now = best_hand(hole, board)
-    board_plays = len(board) >= 3 and not (set(now["cards"]) & set(hole))
+    # the made part is all board cards (a pair on the board with your kicker still counts)
+    board_plays = len(board) >= 3 and now["cat"] < 9 and now["cat"] not in _made(list(hole) + list(board), hole)
     out = {"hand": now["name"], "cat": now["cat"], "board_plays": board_plays, "draws": []}
     to_come = 5 - len(board)
     if len(board) >= 3 and to_come > 0:
@@ -204,23 +208,30 @@ def hand_and_draws(hole: list[str], board: list[str]) -> dict | None:
         deck = [c for c in _FULL_DECK if c not in seen]
         base = list(hole) + list(board)
         cur = now["cat"]
-        # chance to make each better hand by the river, using your cards
-        hits, next_hits = Counter(), Counter()
-        for c in deck:
-            next_hits.update(_made(base + [c], hole))
+        # chance to make at least each better hand by the river, using your cards:
+        # "Pair 24%" counts every run-out where you pair up, including the ones that
+        # give you two pair or trips (the rule-of-4 number players expect)
+        def tally(cards_list):
+            c = Counter()
+            for extra in cards_list:
+                c.update(_made(base + list(extra), hole))
+            return c
+        next_hits = tally((c,) for c in deck)
         if to_come == 1:
             hits, total = next_hits, len(deck)
         else:
-            total = 0
-            for c1, c2 in combinations(deck, 2):
-                hits.update(_made(base + [c1, c2], hole))
-                total += 1
-        for cat in sorted(k for k in hits if k < cur):
-            pct = hits[cat] / total
-            if pct < MIN_SHOW:
+            pairs = list(combinations(deck, 2))
+            hits, total = tally(pairs), len(pairs)
+        def at_least(counter, cat):
+            fam = next(f for f in FAMILIES if cat in f)
+            return sum(counter[k] for k in fam if k <= cat)
+        # weakest first: Pair, Two Pair, Trips, Straight, Flush...
+        for cat in sorted((k for fam in FAMILIES for k in fam if k < cur), reverse=True):
+            pct = at_least(hits, cat) / total
+            if pct < MIN_SHOW or not hits.get(cat):     # never ends as just this hand: skip
                 continue
-            out["draws"].append({"cat": cat, "name": DRAW_NAME[cat], "pct": round(pct * 100),
-                                 "backdoor": to_come == 2 and not next_hits.get(cat)})
+            out["draws"].append({"cat": cat, "name": DRAW_NAME[cat], "pct": round(pct * 100, 1),
+                                 "backdoor": to_come == 2 and not at_least(next_hits, cat)})
     if len(_draw_cache) > 512:
         _draw_cache.clear()
     _draw_cache[key] = out

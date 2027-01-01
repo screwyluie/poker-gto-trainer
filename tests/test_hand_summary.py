@@ -88,3 +88,20 @@ def test_board_pair_is_not_your_pair():
 def test_backdoor_flagged():
     d = _draws(["Ah", "Kh"], ["Qh", "7c", "2d"])
     assert d["Flush"]["backdoor"] and d["Flush"]["pct"] <= 5
+
+
+def test_overcards_pair_up_about_24_percent_and_trips_listed():
+    # KQ on 8-7-9: six outs twice (1 - 820/1081 = 24.1%), two pair and trips as backdoors
+    d = _draws(["Ks", "Qc"], ["8h", "7d", "9h"])
+    assert d["Pair"]["pct"] == 24.1
+    assert d["Two Pair"]["backdoor"] and d["Trips"]["backdoor"] and d["Trips"]["pct"] < 1
+    assert [x["name"] for x in hand_and_draws(["Ks", "Qc"], ["8h", "7d", "9h"])["draws"]][:3] == ["Pair", "Two Pair", "Trips"]
+
+
+def test_no_trips_when_it_always_comes_as_a_full_house():
+    assert "Trips" not in _draws(["Ac", "Kd"], ["As", "Kc", "7h"])
+
+
+def test_pair_on_the_board_flagged():
+    assert hand_and_draws(["9c", "5s"], ["Qh", "Jd", "Jc"])["board_plays"]
+    assert not hand_and_draws(["Jh", "5s"], ["Qh", "Jd", "2c"])["board_plays"]
