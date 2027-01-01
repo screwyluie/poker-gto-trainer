@@ -117,3 +117,111 @@ def summarize(players: list[dict], board: list[str]) -> list[dict]:
         for h in out:
             h["best"] = h["score"] == top
     return out
+
+
+# ---- your hand and what you're drawing to (the "Draws" training aid) ----------
+
+_RANKS, _SUITS = "23456789TJQKA", "shdc"
+_FULL_DECK = [r + s for r in _RANKS for s in _SUITS]
+DRAW_NAME = ["Royal Flush", "Straight Flush", "Quads", "Full House", "Flush", "Straight", "Trips", "Two Pair",
+             "Pair", "High Card"]
+MIN_SHOW = 0.02          # don't list long shots under 2%
+_draw_cache: dict = {}
+
+
+def _made(cards: list[str], hole: list[str]) -> set[int]:
+    """Hand classes (ours, 0..9) these 5-7 cards contain that use at least one of
+    your hole cards: a pair on the board isn't your pair."""
+    ranks = Counter(c[0] for c in cards)
+    hr = {c[0] for c in hole}
+    out = set()
+    # flush / straight flush
+    for st in "shdc":
+        suited = [c for c in cards if c[1] == st]
+        if len(suited) >= 5 and any(c[1] == st for c in hole):
+            out.add(4)
+            sv = {_rv(c) for c in suited}
+            hs = {_rv(c) for c in hole if c[1] == st}
+            for top in range(12, 2, -1):
+                run = set(range(top - 4, top + 1)) if top >= 4 else {12, 0, 1, 2, 3}
+                if top == 3:
+                    run = {12, 0, 1, 2, 3}
+                if run <= sv and run & hs:
+                    out.add(0 if top == 12 else 1)
+                    break
+    # straight
+    rv = {_rv(c) for c in cards}
+    hv = {_rv(c) for c in hole}
+    for top in range(12, 2, -1):
+        run = {12, 0, 1, 2, 3} if top == 3 else set(range(top - 4, top + 1))
+        if run <= rv and run & hv:
+            out.add(5)
+            break
+    # pairs, trips, quads, boats
+    groups = {r: n for r, n in ranks.items() if n >= 2}
+    mine = {r: n for r, n in groups.items() if r in hr}
+    if any(n >= 4 for n in mine.values()):
+        out.add(2)
+    trips_mine = [r for r, n in mine.items() if n >= 3]
+    trips_any = [r for r, n in groups.items() if n >= 3]
+    if trips_mine:
+        out.add(6)
+    if mine:
+        out.add(8)
+        if len(groups) >= 2:
+            out.add(7)
+    # full house: trips plus another pair, with your card in one of them
+    for t in trips_any:
+        if any(r != t for r in groups) and (t in hr or any(r != t and r in hr for r in groups)):
+            out.add(3)
+    # one hand per family: trips inside a full house isn't a second thing to hit
+    keep = set()
+    for fam in ({0, 1, 4}, {5}, {2, 3, 6, 7, 8}):
+        got = out & fam
+        if got:
+            keep.add(min(got))
+    return keep
+
+
+def hand_and_draws(hole: list[str], board: list[str]) -> dict | None:
+    """Your best hand now and the better hands still possible by the river.
+
+    {"hand", "cat", "board_plays", "draws": [{"cat", "name", "pct", "backdoor"}]}
+    Draws are whole hand types, not cards: a flush draw shows as "Flush 35%". Chances
+    are for making that hand by the river; "backdoor" means it needs both cards.
+    """
+    if not hole or len(hole) != 2:
+        return None
+    key = (tuple(hole), tuple(board))
+    if key in _draw_cache:
+        return _draw_cache[key]
+    now = best_hand(hole, board)
+    board_plays = len(board) >= 3 and not (set(now["cards"]) & set(hole))
+    out = {"hand": now["name"], "cat": now["cat"], "board_plays": board_plays, "draws": []}
+    to_come = 5 - len(board)
+    if len(board) >= 3 and to_come > 0:
+        seen = set(hole) | set(board)
+        deck = [c for c in _FULL_DECK if c not in seen]
+        base = list(hole) + list(board)
+        cur = now["cat"]
+        # chance to make each better hand by the river, using your cards
+        hits, next_hits = Counter(), Counter()
+        for c in deck:
+            next_hits.update(_made(base + [c], hole))
+        if to_come == 1:
+            hits, total = next_hits, len(deck)
+        else:
+            total = 0
+            for c1, c2 in combinations(deck, 2):
+                hits.update(_made(base + [c1, c2], hole))
+                total += 1
+        for cat in sorted(k for k in hits if k < cur):
+            pct = hits[cat] / total
+            if pct < MIN_SHOW:
+                continue
+            out["draws"].append({"cat": cat, "name": DRAW_NAME[cat], "pct": round(pct * 100),
+                                 "backdoor": to_come == 2 and not next_hits.get(cat)})
+    if len(_draw_cache) > 512:
+        _draw_cache.clear()
+    _draw_cache[key] = out
+    return out

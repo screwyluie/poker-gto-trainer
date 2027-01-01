@@ -20,6 +20,7 @@
     <span class="status" id="status">Connecting…</span>
     <button class="tb-btn" id="b-cam" title="Hole cam: every player's real odds (O)">👁 Cam</button>
     <button class="tb-btn" id="b-hints" title="Show/hide GTO hints (H)">H</button>
+    <button class="tb-btn" id="b-draws" title="Show/hide your hand and draws (D)">D</button>
     <button class="tb-btn" id="b-menu" title="Menu">☰</button>
   </header>
 
@@ -40,10 +41,15 @@
         <h3><span>GTO Advisor</span><button class="tb-btn" id="b-hints-close">✕</button></h3>
         <div id="hint"><div class="nodata">Waiting for your turn…</div></div>
       </section>
+      <!-- D: your best hand now and what you're drawing to -->
+      <section id="madesec">
+        <h3><span>Your hand</span></h3>
+        <div id="made"></div>
+      </section>
       <!-- desktop only: every player's best hand once a hand ends -->
       <section id="handsec">
-        <h3><span id="hands-title">Hands</span></h3>
-        <div id="hands"><div class="nodata">Each player's best hand shows here when the hand ends.</div></div>
+        <h3 class="hidden"><span id="hands-title">Hands</span></h3>
+        <div id="hands"></div>
       </section>
     </aside>
   </div>

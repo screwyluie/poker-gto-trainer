@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from bot.gto_bot import GTOBot
 from strategy.loader import StrategyLoader
 from engine.deck import card_str
-from web.core.hand_summary import summarize
+from web.core.hand_summary import hand_and_draws, summarize
 from engine.table import Table
 from models.action import Action, ActionType
 
@@ -593,6 +593,15 @@ class PokerTable:
         r = r or getattr(self, "prev_result", None)     # tables saved before this existed
         return {"hand": r["hand"], "decisions": r.get("decisions", [])} if r else None
 
+    def _made_for(self, mine: int | None, visible: dict[int, list[str]]) -> dict | None:
+        """Your best hand on the board that's showing, and what you're drawing to."""
+        if mine is None or self._phase == "idle" or not visible.get(mine):
+            return None
+        try:
+            return hand_and_draws(visible[mine], self._board())
+        except Exception:
+            return None
+
     def _result_for(self, visible: dict[int, list[str]], players: list[dict]) -> dict | None:
         """The finished hand's result, plus every hand this person can see ranked on
         the final board (the run-out board if they ran it out)."""
@@ -659,7 +668,7 @@ class PokerTable:
             "last_hand": self._last_hand(),
             "game_over": self.game_over_for(user) if user else None,
             "hole_cam_allowed": len(self.people()) <= 1,
-            "you": {"seat": mine, "hole_cam": user in self.hole_cam},
+            "you": {"seat": mine, "hole_cam": user in self.hole_cam, "made": self._made_for(mine, visible)},
         }
         return view
 

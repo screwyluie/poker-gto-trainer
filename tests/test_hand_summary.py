@@ -45,3 +45,46 @@ def test_folded_players_ranked_too_and_ties_share_best():
     assert all(h["best"] for h in out)                    # both play the board with an ace
     assert out[0]["won"] == 50 or out[1]["won"] == 50
     assert any(h["folded"] for h in out)
+
+
+from web.core.hand_summary import hand_and_draws
+
+
+def _draws(hole, board):
+    return {d["name"]: d for d in hand_and_draws(hole, board)["draws"]}
+
+
+def test_flush_draw_about_35_percent_on_the_flop():
+    d = _draws(["Ah", "Kh"], ["Qh", "7h", "2c"])
+    assert 33 <= d["Flush"]["pct"] <= 37 and not d["Flush"]["backdoor"]
+
+
+def test_open_ender_and_flush_draw_listed_separately():
+    d = _draws(["Jh", "Th"], ["9h", "8c", "2h"])
+    assert 33 <= d["Flush"]["pct"] <= 37
+    assert 29 <= d["Straight"]["pct"] <= 33
+
+
+def test_turn_has_one_card_to_come():
+    d = _draws(["9c", "8d"], ["7s", "6h", "2c", "Kd"])
+    assert 16 <= d["Straight"]["pct"] <= 18                 # 8 outs of 46
+
+
+def test_no_draws_on_the_river_or_preflop():
+    assert hand_and_draws(["Ah", "Kh"], ["Qd", "Jc", "2s", "5h", "7d"])["draws"] == []
+    assert hand_and_draws(["Ah", "Kh"], [])["draws"] == []
+
+
+def test_trips_inside_a_full_house_not_double_counted():
+    d = _draws(["Ac", "Kd"], ["As", "Kc", "7h"])
+    assert "Full House" in d and "Trips" not in d
+
+
+def test_board_pair_is_not_your_pair():
+    r = hand_and_draws(["2c", "3d"], ["Ah", "Ad", "Kc", "9s", "8h"])
+    assert r["hand"] == "Pair of Aces" and r["board_plays"]
+
+
+def test_backdoor_flagged():
+    d = _draws(["Ah", "Kh"], ["Qh", "7c", "2d"])
+    assert d["Flush"]["backdoor"] and d["Flush"]["pct"] <= 5

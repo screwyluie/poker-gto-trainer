@@ -14,6 +14,7 @@ const STREETS = ["preflop", "flop", "turn", "river", "showdown"];
 const S = {
   ws: null, view: null, turn: null, odds: null, retry: 0,
   hints: localStorage.getItem("hints") !== null ? localStorage.getItem("hints") === "1" : window.innerWidth >= 1000,
+  draws: localStorage.getItem("draws") === "1",
   seatEls: {}, geo: null, lastHint: null, overShownFor: null, amount: 0, dealing: false,
 };
 
@@ -913,9 +914,12 @@ function isDesktop() { return DESKTOP.matches; }
 
 function renderHint() {
   const panel = $("hintpanel");
-  panel.classList.toggle("hidden", !S.hints && !isDesktop());
+  panel.classList.toggle("hidden", !S.hints && !S.draws && !isDesktop());
   $("advsec").classList.toggle("hidden", !S.hints);
+  $("madesec").classList.toggle("hidden", !S.draws);
   $("b-hints").classList.toggle("on", S.hints);
+  $("b-draws").classList.toggle("on", S.draws);
+  renderMade();
   const box = $("hint");
   const h = S.turn ? S.turn.hint : null;
   if (!S.turn) { box.innerHTML = '<div class="nodata">Waiting for your turn…</div>'; return; }
@@ -949,12 +953,13 @@ function tileHtml(code, cls = "") {
 function renderHands() {
   if (!isDesktop()) return;
   const v = S.view, r = v && v.started ? v.result : null;
-  if (r && r.hands) S.lastHands = { hand: r.hand, hands: r.hands, board: r.hands_board || [], runOut: !!r.run_out };
-  const last = S.lastHands, box = $("hands");
-  if (!last) return;
-  const key = JSON.stringify(last);
+  // shown from the end of a hand until the next one is dealt
+  const last = r && r.hands ? { hand: r.hand, hands: r.hands, board: r.hands_board || [], runOut: !!r.run_out } : null;
+  const box = $("hands"), key = JSON.stringify(last);
   if (key === S.handsKey) return;
   S.handsKey = key;
+  document.querySelector("#handsec h3").classList.toggle("hidden", !last);
+  if (!last) { box.innerHTML = ""; return; }
   $("hands-title").textContent = `Hand #${last.hand}` + (last.runOut ? " · run out" : "");
   if (!last.hands.length) { box.innerHTML = '<div class="nodata">No hands to show.</div>'; return; }
   const board = last.board.length
@@ -971,6 +976,36 @@ function renderHands() {
       `<div class="hb-five mini">${used}</div></div>`;
   }).join("");
 }
+
+/* ------------------------------------------------------------------ your hand and draws (D) */
+
+function renderMade() {
+  const box = $("made");
+  if (!S.draws) return;
+  const v = S.view, m = v && v.started && v.you ? v.you.made : null;
+  if (!m) { box.innerHTML = '<div class="nodata">Waiting for the deal…</div>'; return; }
+  const n = (v.board || []).length;
+  let html = `<div class="mk-now"><b style="color:${HAND_COLORS[m.cat] || "#cbd5e1"}">${esc(m.hand)}</b>` +
+    (m.board_plays ? '<span class="mk-note">all on the board</span>' : "") + "</div>";
+  if (n >= 3 && n < 5) {
+    html += m.draws.length
+      ? '<div class="mk-draws"><span class="mk-lbl">Drawing to</span>' + m.draws.map((d) =>
+          `<span class="dchip${d.backdoor ? " bd" : ""}" title="${d.backdoor ? "Needs both the turn and the river" : "Chance to make it by the river"}">` +
+          `<span style="color:${HAND_COLORS[d.cat] || "#cbd5e1"}">${esc(d.name)}</span> <b>${d.pct}%</b>${d.backdoor ? " <i>backdoor</i>" : ""}</span>`).join("") + "</div>"
+      : '<div class="mk-draws"><span class="mk-lbl">No better hand likely</span></div>';
+  } else if (n === 0) {
+    html += '<div class="mk-draws"><span class="mk-lbl">Draws show from the flop</span></div>';
+  }
+  box.innerHTML = html;
+}
+
+function toggleDraws() {
+  S.draws = !S.draws;
+  savePref("draws", S.draws ? "1" : "0");
+  renderHint();
+  setTimeout(layout, 0);
+}
+$("b-draws").onclick = toggleDraws;
 
 const ACTION_COLORS = [["fold", "#e74c3c"], ["check", "#95a5a6"], ["call", "#2ecc71"], ["all", "#9b59b6"],
   ["raise", "#f39c12"], ["bet", "#f39c12"], ["3bet", "#e67e22"], ["4bet", "#d35400"], ["5bet", "#8e44ad"]];
@@ -1196,6 +1231,7 @@ document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k === "h") toggleHints();
+  else if (k === "d") toggleDraws();
   else if (k === "o") toggleCam();
   else if (k === "n" && S.view && S.view.phase === "between" && !S.view.game_over) send({ t: "next_hand" });
 });

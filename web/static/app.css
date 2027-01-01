@@ -55,8 +55,18 @@ button:disabled { cursor: default; opacity: .45; }
 @media (min-width: 1000px) {
   #hintpanel { display: flex; flex-direction: column; gap: 14px; }
   #handsec { display: block; }
-  #advsec:not(.hidden) + #handsec { border-top: 1px solid var(--line); padding-top: 12px; }
+  /* a divider above every section that follows another one */
+  #hintpanel > section:not(.hidden) ~ section:not(.hidden) { border-top: 1px solid var(--line); padding-top: 12px; }
 }
+/* your hand and draws */
+#made .mk-now { font-size: 15px; margin-bottom: 6px; }
+#made .mk-note { margin-left: 8px; color: var(--muted); font-size: 12px; font-style: italic; }
+#made .mk-draws { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+#made .mk-lbl { color: var(--muted); font-size: 12px; margin-right: 2px; }
+#made .dchip { background: #141b29; border: 1px solid var(--line); border-radius: 12px; padding: 1px 8px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+#made .dchip b { color: #e2e8f0; }
+#made .dchip.bd { opacity: .65; }
+#made .dchip i { color: var(--muted); font-weight: 400; font-size: 11px; }
 /* hand breakdown */
 #hands .hb-board { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 8px; flex-wrap: wrap; }
 #hands .hb { padding: 6px 8px; border-radius: 8px; background: #141b29; border: 1px solid transparent; margin-bottom: 6px; }
@@ -81,9 +91,14 @@ button:disabled { cursor: default; opacity: .45; }
   #hintpanel { position: absolute; left: 6px; right: 6px; top: 6px; width: auto; max-height: 34%;
     border: 1px solid var(--line); border-radius: 10px; z-index: 30; box-shadow: 0 6px 20px rgba(0,0,0,.5);
     padding: 6px 10px; background: rgba(27,35,51,.96); }
-  #hintpanel h3 { position: absolute; top: 4px; right: 6px; margin: 0; }
-  #hintpanel h3 > span { display: none; }
-  #hintpanel h3 .tb-btn { padding: 1px 7px; font-size: 12px; }
+  #advsec h3 { position: absolute; top: 4px; right: 6px; margin: 0; }
+  #advsec h3 > span { display: none; }
+  #advsec h3 .tb-btn { padding: 1px 7px; font-size: 12px; }
+  #advsec:not(.hidden) + #madesec:not(.hidden) { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+  #hintpanel #madesec h3 { display: none; }
+  #made .mk-now { font-size: 13px; margin-bottom: 3px; }
+  #made .dchip { font-size: 11px; padding: 0 6px; }
+  #advsec.hidden + #madesec #made { padding-right: 0; }
   #hintpanel .hand { font-size: 13px; display: inline; margin-right: 6px; }
   #hintpanel .src { font-size: 11px; display: inline; }
   #hintpanel .src::after { content: ""; display: block; margin-bottom: 3px; }
