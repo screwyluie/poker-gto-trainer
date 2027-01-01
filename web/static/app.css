@@ -50,7 +50,32 @@ button:disabled { cursor: default; opacity: .45; }
 #tablewrap { flex: 1 1 auto; position: relative; min-width: 0; overflow: hidden; }
 #hintpanel { width: 290px; flex: 0 0 auto; background: var(--panel); border-left: 1px solid var(--line);
   padding: 12px 14px; overflow-y: auto; }
-#hintpanel.hidden { display: none; }
+#hintpanel.hidden, #hintpanel .hidden { display: none; }
+#handsec { display: none; }
+@media (min-width: 1000px) {
+  #hintpanel { display: flex; flex-direction: column; gap: 14px; }
+  #handsec { display: block; }
+  #advsec:not(.hidden) + #handsec { border-top: 1px solid var(--line); padding-top: 12px; }
+}
+/* hand breakdown */
+#hands .hb-board { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+#hands .hb { padding: 6px 8px; border-radius: 8px; background: #141b29; border: 1px solid transparent; margin-bottom: 6px; }
+#hands .hb.best { border-color: var(--gold); }
+#hands .hb.folded { opacity: .72; }
+#hands .hb-best { margin-left: auto; color: var(--gold); font-size: 11px; font-weight: 700; white-space: nowrap; }
+#hands .hb-best + .hb-won, #hands .hb-best + .hb-fold { margin-left: 6px; }
+#hands .hb-top { display: flex; align-items: center; gap: 6px; }
+#hands .hb-name { font-weight: 700; }
+#hands .hb-won { margin-left: auto; color: #2ecc71; font-weight: 700; font-size: 12px; }
+#hands .hb-fold { margin-left: auto; color: var(--muted); font-size: 11px; font-style: italic; }
+#hands .hb-won + .hb-fold { margin-left: 6px; }
+#hands .hb-hand { font-size: 13px; font-weight: 700; margin: 3px 0; }
+#hands .hb-five { display: flex; gap: 3px; }
+#hands .mini { display: inline-flex; gap: 2px; }
+#hands .mc { background: #fdfdfd; color: #111; border-radius: 3px; padding: 0 3px; font-weight: 800; font-size: 12px; line-height: 16px; }
+#hands .mc.red { color: #d0021b; }
+#hands .hb-five .mc { opacity: .55; }
+#hands .hb-five .mc.own { opacity: 1; box-shadow: 0 0 0 2px var(--gold); }
 @media (max-width: 999px) {
   /* Phones/tablets: a compact card just under the top bar, so your cards stay visible */
   #hintpanel { position: absolute; left: 6px; right: 6px; top: 6px; width: auto; max-height: 34%;

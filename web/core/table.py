@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from bot.gto_bot import GTOBot
 from strategy.loader import StrategyLoader
 from engine.deck import card_str
+from web.core.hand_summary import summarize
 from engine.table import Table
 from models.action import Action, ActionType
 
@@ -592,6 +593,23 @@ class PokerTable:
         r = r or getattr(self, "prev_result", None)     # tables saved before this existed
         return {"hand": r["hand"], "decisions": r.get("decisions", [])} if r else None
 
+    def _result_for(self, visible: dict[int, list[str]], players: list[dict]) -> dict | None:
+        """The finished hand's result, plus every hand this person can see ranked on
+        the final board (the run-out board if they ran it out)."""
+        r = self.last_result if self._phase in ("between", "idle") else None
+        if not r:
+            return r
+        board = r.get("run_out") or [card_str(c) for c in self.engine.state.community_cards]
+        won = r.get("winnings") or {}
+        rows = [{"seat": p["seat"], "name": "You" if p["is_you"] else p["name"], "cards": visible.get(p["seat"]),
+                 "folded": p["folded"], "won": won.get(p["seat"], won.get(str(p["seat"]), 0))}
+                for p in players]
+        try:
+            hands = summarize(rows, board)
+        except Exception:
+            hands = []
+        return {**r, "hands": hands, "hands_board": board}
+
     def view_for(self, user: str | None) -> dict:
         """Everything one person's browser needs to draw the table."""
         if not self.engine:
@@ -637,7 +655,7 @@ class PokerTable:
             "big_blind": state.bb_amount,
             "blinds": self._blinds_view(),
             "players": players,
-            "result": self.last_result if self._phase in ("between", "idle") else None,
+            "result": self._result_for(visible, players),
             "last_hand": self._last_hand(),
             "game_over": self.game_over_for(user) if user else None,
             "hole_cam_allowed": len(self.people()) <= 1,

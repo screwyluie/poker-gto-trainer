@@ -36,8 +36,15 @@
       </div>
     </div>
     <aside id="hintpanel">
-      <h3><span>GTO Advisor</span><button class="tb-btn" id="b-hints-close">✕</button></h3>
-      <div id="hint"><div class="nodata">Waiting for your turn…</div></div>
+      <section id="advsec">
+        <h3><span>GTO Advisor</span><button class="tb-btn" id="b-hints-close">✕</button></h3>
+        <div id="hint"><div class="nodata">Waiting for your turn…</div></div>
+      </section>
+      <!-- desktop only: every player's best hand once a hand ends -->
+      <section id="handsec">
+        <h3><span id="hands-title">Hands</span></h3>
+        <div id="hands"><div class="nodata">Each player's best hand shows here when the hand ends.</div></div>
+      </section>
     </aside>
   </div>
 

@@ -1,0 +1,47 @@
+"""Best-hand descriptions for the end-of-hand breakdown."""
+from web.core.hand_summary import best_hand, summarize
+
+
+def test_made_hands_named():
+    cases = [
+        (["Ah", "Kh"], ["Qh", "Jh", "Th", "2c", "3d"], "Royal Flush"),
+        (["9h", "8h"], ["7h", "6h", "5h", "2c", "3d"], "Straight Flush, Nine high"),
+        (["6c", "6d"], ["6h", "6s", "Ad"], "Four Sixes"),
+        (["Kc", "Kd"], ["Ks", "7h", "7c", "2d", "3s"], "Full House, Kings full of Sevens"),
+        (["Ac", "2c"], ["9c", "7c", "4c", "Kd", "Kh"], "Flush, Ace high"),
+        (["As", "2d"], ["3c", "4h", "5s", "9d", "Kd"], "Straight, Five high"),
+        (["Qc", "Qd"], ["Qs", "7h", "2c"], "Three Queens"),
+        (["Jc", "4d"], ["Jh", "4s", "9d", "9c", "2s"], "Two Pair, Jacks and Nines"),
+        (["Qc", "Qd"], ["2h", "5d", "9s"], "Pair of Queens"),
+        (["Ac", "7d"], ["Kh", "Qs", "2d"], "High Card, Ace"),
+    ]
+    for hole, board, name in cases:
+        assert best_hand(hole, board)["name"] == name, (hole, board)
+
+
+def test_best_five_uses_the_board_when_it_plays():
+    h = best_hand(["2c", "3d"], ["Ah", "Kh", "Qh", "Jh", "Th"])
+    assert h["name"] == "Royal Flush" and set(h["cards"]) == {"Ah", "Kh", "Qh", "Jh", "Th"}
+
+
+def test_wheel_reads_five_high():
+    assert best_hand(["As", "2d"], ["3c", "4h", "5s", "9d", "Kd"])["cards"] == ["5s", "4h", "3c", "2d", "As"]
+
+
+def test_before_the_flop_pairs_beat_high_cards():
+    out = summarize([{"seat": 1, "name": "A", "cards": ["Ah", "Kd"]},
+                     {"seat": 2, "name": "B", "cards": ["2h", "2d"]},
+                     {"seat": 3, "name": "C", "cards": ["Ac", "Qd"]}], [])
+    assert [h["name"] for h in out] == ["B", "A", "C"]
+    assert out[0]["hand"] == "Pair of Twos" and out[0]["best"] and not out[1]["best"]
+
+
+def test_folded_players_ranked_too_and_ties_share_best():
+    out = summarize([{"seat": 1, "name": "A", "cards": ["Ah", "2d"], "won": 50},
+                     {"seat": 2, "name": "B", "cards": ["Ad", "3c"], "folded": True},
+                     {"seat": 3, "name": "C", "cards": None}],
+                    ["Ks", "Kd", "Qh", "Qc", "Jd"])
+    assert len(out) == 2                                  # no cards shown: left out
+    assert all(h["best"] for h in out)                    # both play the board with an ace
+    assert out[0]["won"] == 50 or out[1]["won"] == 50
+    assert any(h["folded"] for h in out)

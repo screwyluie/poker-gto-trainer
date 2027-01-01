@@ -200,6 +200,7 @@ function render() {
   renderStatus();
   renderControls();
   renderHint();
+  renderHands();
   if (!v.started) {
     if ($("ov-new").classList.contains("hidden")) openNewGame(true);
     return;
@@ -905,9 +906,15 @@ function act(type, amount) {
 
 /* ------------------------------------------------------------------ hints */
 
+// Desktop: the side panel is always open, with the advisor on top when H is on and
+// the hand breakdown under it. Smaller screens: the panel is just the advisor card.
+const DESKTOP = window.matchMedia("(min-width: 1000px)");
+function isDesktop() { return DESKTOP.matches; }
+
 function renderHint() {
   const panel = $("hintpanel");
-  panel.classList.toggle("hidden", !S.hints);
+  panel.classList.toggle("hidden", !S.hints && !isDesktop());
+  $("advsec").classList.toggle("hidden", !S.hints);
   $("b-hints").classList.toggle("on", S.hints);
   const box = $("hint");
   const h = S.turn ? S.turn.hint : null;
@@ -927,6 +934,42 @@ function renderHint() {
       `<div class="barbg"><div class="bar" style="width:${Math.round(f * 100)}%;background:${actionColor(a)}"></div></div>` +
       `<span>${Math.round(f * 100)}%</span></div>`).join("") +
     `<div class="rec">Recommended: <span style="color:${actionColor(rec)}">${esc(rec)}</span></div>`;
+}
+
+/* ------------------------------------------------------------------ hand breakdown (desktop panel) */
+
+// colours by hand class, best first (matches hand_summary.CATEGORY)
+const HAND_COLORS = ["#f1c40f", "#f1c40f", "#e67e22", "#e67e22", "#9b59b6", "#3498db", "#1abc9c", "#2ecc71", "#95a5a6", "#64748b"];
+
+function tileHtml(code, cls = "") {
+  const r = code[0] === "T" ? "10" : code[0], s = code.slice(-1);
+  return `<span class="mc${s === "h" || s === "d" ? " red" : ""}${cls ? " " + cls : ""}">${r}${SUITS[s]}\uFE0E</span>`;
+}
+
+function renderHands() {
+  if (!isDesktop()) return;
+  const v = S.view, r = v && v.started ? v.result : null;
+  if (r && r.hands) S.lastHands = { hand: r.hand, hands: r.hands, board: r.hands_board || [], runOut: !!r.run_out };
+  const last = S.lastHands, box = $("hands");
+  if (!last) return;
+  const key = JSON.stringify(last);
+  if (key === S.handsKey) return;
+  S.handsKey = key;
+  $("hands-title").textContent = `Hand #${last.hand}` + (last.runOut ? " · run out" : "");
+  if (!last.hands.length) { box.innerHTML = '<div class="nodata">No hands to show.</div>'; return; }
+  const board = last.board.length
+    ? `<div class="hb-board"><span>${last.runOut ? "Run-out board" : "Board"}</span><span class="mini">${last.board.map((c) => tileHtml(c)).join("")}</span></div>`
+    : '<div class="hb-board"><span>No board: the hand ended before the flop</span></div>';
+  box.innerHTML = board + last.hands.map((h) => {
+    const hole = new Set(h.hole);
+    const used = h.cards.map((c) => tileHtml(c, hole.has(c) ? "own" : "")).join("");
+    const tags = (h.best ? '<span class="hb-best">★ best</span>' : "") + (h.won > 0 ? `<span class="hb-won">🏆 +$${h.won.toLocaleString()}</span>` : "") +
+      (h.folded ? '<span class="hb-fold">folded</span>' : "");
+    return `<div class="hb${h.folded ? " folded" : ""}${h.best ? " best" : ""}">` +
+      `<div class="hb-top"><span class="hb-name">${esc(h.name)}</span><span class="mini">${h.hole.map((c) => tileHtml(c)).join("")}</span>${tags}</div>` +
+      `<div class="hb-hand"><span style="color:${HAND_COLORS[h.cat] || "#cbd5e1"}">${esc(h.hand)}</span></div>` +
+      `<div class="hb-five mini">${used}</div></div>`;
+  }).join("");
 }
 
 const ACTION_COLORS = [["fold", "#e74c3c"], ["check", "#95a5a6"], ["call", "#2ecc71"], ["all", "#9b59b6"],
@@ -1158,6 +1201,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 new ResizeObserver(() => layout()).observe($("tablewrap"));
+DESKTOP.addEventListener("change", () => { S.handsKey = null; renderHint(); renderHands(); setTimeout(layout, 0); });
 window.addEventListener("orientationchange", () => setTimeout(layout, 200));
 layout();
 connect();
